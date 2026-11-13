@@ -1,0 +1,246 @@
+// Shared between Dexy.exe and DexySetup.exe.
+using System;
+using System.Drawing;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Threading;
+using Microsoft.Win32;
+
+namespace Dexy
+{
+    // Named kernel objects used for single-instance and for commands sent to the running app.
+    static class Ipc
+    {
+        const string P = @"Local\Dexy-6f1c2a.";
+        public const string Instance = P + "Instance";
+        public const string Show = P + "Show";
+        public const string On = P + "On";
+        public const string Off = P + "Off";
+        public const string Toggle = P + "Toggle";
+        public const string Quit = P + "Quit";
+
+        public static bool Signal(string name)
+        {
+            try
+            {
+                using (var ev = EventWaitHandle.OpenExisting(name)) { ev.Set(); return true; }
+            }
+            catch { return false; }
+        }
+    }
+
+    static class Native
+    {
+        [DllImport("dwmapi.dll")]
+        public static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
+
+        [DllImport("user32.dll")]
+        public static extern bool DestroyIcon(IntPtr handle);
+
+        [DllImport("user32.dll")]
+        public static extern bool AllowSetForegroundWindow(int processId);
+
+        [DllImport("kernel32.dll")]
+        public static extern uint SetThreadExecutionState(uint flags);
+
+        // Undocumented but stable since Windows 10 1903: lets native (tray) menus follow dark mode.
+        [DllImport("uxtheme.dll", EntryPoint = "#135")]
+        static extern int SetPreferredAppMode(int mode);
+
+        [DllImport("uxtheme.dll", EntryPoint = "#136")]
+        static extern void FlushMenuThemes();
+
+        public static void SetMenuTheme(bool dark)
+        {
+            try { SetPreferredAppMode(dark ? 2 : 3); FlushMenuThemes(); }
+            catch { }
+        }
+    }
+
+    sealed class Palette
+    {
+        public bool Dark;
+        public Color Bg, Surface, Text, Muted, Track, TrackHover, Accent, AccentHover, KnobOff, Divider, Focus, Danger, Success;
+
+        public static Palette For(bool dark)
+        {
+            var p = new Palette();
+            p.Dark = dark;
+            if (dark)
+            {
+                p.Bg = C(0x131316); p.Surface = C(0x202026); p.Text = C(0xEDEDF2); p.Muted = C(0x8B8B96);
+                p.Track = C(0x2A2A31); p.TrackHover = C(0x34343C); p.Accent = C(0x7C6CFF); p.AccentHover = C(0x8E80FF);
+                p.KnobOff = C(0xC9C9D1); p.Divider = C(0x232329); p.Focus = C(0xA79DFF);
+                p.Danger = C(0xFF6B6B); p.Success = C(0x34C77B);
+            }
+            else
+            {
+                p.Bg = C(0xF7F7F9); p.Surface = C(0xEAEAF0); p.Text = C(0x16161A); p.Muted = C(0x6C6C78);
+                p.Track = C(0xDCDCE3); p.TrackHover = C(0xD0D0D9); p.Accent = C(0x6252F5); p.AccentHover = C(0x7466FF);
+                p.KnobOff = C(0xFFFFFF); p.Divider = C(0xE4E4EA); p.Focus = C(0x6252F5);
+                p.Danger = C(0xD93838); p.Success = C(0x1F9D5C);
+            }
+            return p;
+        }
+
+        static Color C(int rgb) { return Color.FromArgb(255, (rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255); }
+
+        public static Color Lerp(Color a, Color b, float t)
+        {
+            if (t <= 0) return a;
+            if (t >= 1) return b;
+            return Color.FromArgb(
+                (int)(a.A + (b.A - a.A) * t), (int)(a.R + (b.R - a.R) * t),
+                (int)(a.G + (b.G - a.G) * t), (int)(a.B + (b.B - a.B) * t));
+        }
+    }
+
+    static class ThemeInfo
+    {
+        const string Key = @"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
+
+        static int Read(string name, int def)
+        {
+            try
+            {
+                using (var k = Registry.CurrentUser.OpenSubKey(Key))
+                {
+                    object v = k == null ? null : k.GetValue(name);
+                    return v is int ? (int)v : def;
+                }
+            }
+            catch { return def; }
+        }
+
+        public static bool AppsDark() { return Read("AppsUseLightTheme", 1) == 0; }
+        public static bool TaskbarDark() { return Read("SystemUsesLightTheme", 0) == 0; }
+
+        // Dark/light title bar, and on Windows 11 a caption painted the same colour as the window.
+        public static void ApplyTitleBar(IntPtr hwnd, Palette p)
+        {
+            int dark = p.Dark ? 1 : 0;
+            Native.DwmSetWindowAttribute(hwnd, 20, ref dark, 4);
+            int caption = ColorRef(p.Bg);
+            Native.DwmSetWindowAttribute(hwnd, 35, ref caption, 4);
+            int text = ColorRef(p.Text);
+            Native.DwmSetWindowAttribute(hwnd, 36, ref text, 4);
+        }
+
+        static int ColorRef(Color c) { return c.R | (c.G << 8) | (c.B << 16); }
+    }
+
+    static class Settings
+    {
+        public const string Key = @"Software\Dexy";
+
+        public static int Get(string name, int def)
+        {
+            try
+            {
+                using (var k = Registry.CurrentUser.OpenSubKey(Key))
+                {
+                    object v = k == null ? null : k.GetValue(name);
+                    return v is int ? (int)v : def;
+                }
+            }
+            catch { return def; }
+        }
+
+        public static void Set(string name, int value)
+        {
+            try
+            {
+                using (var k = Registry.CurrentUser.CreateSubKey(Key))
+                    k.SetValue(name, value, RegistryValueKind.DWord);
+            }
+            catch { }
+        }
+    }
+
+    // "Start with Windows" via the per-user Run key (no admin needed).
+    static class Startup
+    {
+        const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+        const string ApprovedKey = @"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
+        public const string Name = "Dexy";
+
+        public static string Command(string exe) { return "\"" + exe + "\" --tray"; }
+
+        public static string Current()
+        {
+            try
+            {
+                using (var k = Registry.CurrentUser.OpenSubKey(RunKey))
+                    return k == null ? null : k.GetValue(Name) as string;
+            }
+            catch { return null; }
+        }
+
+        public static bool IsEnabled()
+        {
+            if (string.IsNullOrEmpty(Current())) return false;
+            try
+            {
+                // Task Manager can disable a Run entry; odd first byte = disabled.
+                using (var k = Registry.CurrentUser.OpenSubKey(ApprovedKey))
+                {
+                    var b = k == null ? null : k.GetValue(Name) as byte[];
+                    if (b != null && b.Length > 0 && (b[0] & 1) == 1) return false;
+                }
+            }
+            catch { }
+            return true;
+        }
+
+        public static void Enable(string exe)
+        {
+            using (var k = Registry.CurrentUser.CreateSubKey(RunKey)) k.SetValue(Name, Command(exe));
+            ClearApproval();
+        }
+
+        public static void Disable()
+        {
+            using (var k = Registry.CurrentUser.OpenSubKey(RunKey, true))
+                if (k != null) k.DeleteValue(Name, false);
+            ClearApproval();
+        }
+
+        // Point an existing entry at a new exe without touching its enabled/disabled state.
+        public static void Retarget(string exe)
+        {
+            if (string.IsNullOrEmpty(Current())) return;
+            using (var k = Registry.CurrentUser.CreateSubKey(RunKey)) k.SetValue(Name, Command(exe));
+        }
+
+        // If the entry points at an exe that no longer exists, point it at this one.
+        public static void Repair(string exe)
+        {
+            string cmd = Current();
+            if (string.IsNullOrEmpty(cmd)) return;
+            string target = ExeFromCommand(cmd);
+            if (target == null || !File.Exists(target)) Retarget(exe);
+        }
+
+        static string ExeFromCommand(string cmd)
+        {
+            cmd = cmd.Trim();
+            if (cmd.StartsWith("\""))
+            {
+                int end = cmd.IndexOf('"', 1);
+                return end > 1 ? cmd.Substring(1, end - 1) : null;
+            }
+            int sp = cmd.IndexOf(' ');
+            return sp > 0 ? cmd.Substring(0, sp) : cmd;
+        }
+
+        static void ClearApproval()
+        {
+            try
+            {
+                using (var k = Registry.CurrentUser.OpenSubKey(ApprovedKey, true))
+                    if (k != null) k.DeleteValue(Name, false);
+            }
+            catch { }
+        }
+    }
+}
