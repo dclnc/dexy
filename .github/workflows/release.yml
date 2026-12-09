@@ -4,6 +4,7 @@
 # Start it either way:
 #   - Actions tab -> Release -> Run workflow, enter the version (e.g. 1.0.0)
 #   - push a tag:  git tag v1.0.0 && git push origin v1.0.0
+# Pull requests run the build and test only, without publishing.
 name: Release
 
 on:
@@ -19,6 +20,7 @@ on:
         default: false
   push:
     tags: ['v*']
+  pull_request:
 
 permissions:
   contents: write
@@ -27,10 +29,11 @@ jobs:
   release:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Work out version
         id: ver
+        if: github.event_name != 'pull_request'
         shell: pwsh
         run: |
           $v = if ('${{ github.event_name }}' -eq 'push') { '${{ github.ref_name }}'.TrimStart('v') } else { '${{ inputs.version }}'.TrimStart('v') }
@@ -48,6 +51,7 @@ jobs:
         run: .\tests\test.ps1
 
       - name: Publish release
+        if: github.event_name != 'pull_request'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}

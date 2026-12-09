@@ -71,6 +71,8 @@ $cpu0 = $p0.TotalProcessorTime; Start-Sleep 3; $p0.Refresh()
 Check ('idle CPU ~0 ({0} ms over 3 s)' -f ($p0.TotalProcessorTime - $cpu0).TotalMilliseconds) (($p0.TotalProcessorTime - $cpu0).TotalMilliseconds -lt 50)
 
 Write-Host 'Upgrade (reinstall while running, startup enabled)'
+# A fresh profile (e.g. a CI runner) may not have the Run key yet.
+if (-not (Test-Path $runKey)) { New-Item $runKey | Out-Null }
 Set-ItemProperty $runKey Dexy '"C:\old\place\Dexy.exe" --tray'
 New-Item (Join-Path $dir 'stale-old-file.dll') -Force | Out-Null
 $p = Start-Process $setup '/S' -Wait -PassThru
