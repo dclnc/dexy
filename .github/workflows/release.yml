@@ -1,0 +1,75 @@
+# Builds Dexy on Windows, runs the end-to-end test and publishes a GitHub release
+# with DexySetup.exe (installer) and Dexy.exe (no-install copy) attached.
+#
+# Start it either way:
+#   - Actions tab -> Release -> Run workflow, enter the version (e.g. 1.0.0)
+#   - push a tag:  git tag v1.0.0 && git push origin v1.0.0
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version to release, without the v (must match Installer.Version in src/Setup.cs)
+        required: true
+        default: 1.0.0
+      skip_tests:
+        description: Publish even if tests\test.ps1 is skipped
+        type: boolean
+        default: false
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Work out version
+        id: ver
+        shell: pwsh
+        run: |
+          $v = if ('${{ github.event_name }}' -eq 'push') { '${{ github.ref_name }}'.TrimStart('v') } else { '${{ inputs.version }}'.TrimStart('v') }
+          $src = Select-String -Path src\Setup.cs -Pattern 'const string Version = "([^"]+)"' | ForEach-Object { $_.Matches[0].Groups[1].Value }
+          if ($v -ne $src) { throw "Release version $v does not match Installer.Version $src in src\Setup.cs" }
+          "version=$v" >> $env:GITHUB_OUTPUT
+
+      - name: Build
+        shell: powershell
+        run: .\build.ps1
+
+      - name: Test
+        if: ${{ !inputs.skip_tests }}
+        shell: powershell
+        run: .\tests\test.ps1
+
+      - name: Publish release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          $h1 = (Get-FileHash dist\DexySetup.exe -Algorithm SHA256).Hash.ToLower()
+          $h2 = (Get-FileHash dist\Dexy.exe -Algorithm SHA256).Hash.ToLower()
+          @"
+          Dexy $($env:VERSION): keeps your PC and screen awake while it's on.
+
+          ### Install
+          Download **DexySetup.exe** and run it. It installs for the current user only (no admin prompt) into ``%LOCALAPPDATA%\Programs\Dexy`` and adds a Start menu entry. Uninstall from Settings → Apps → Dexy.
+
+          Needs Windows 10 or 11 (it uses the .NET Framework 4.x that ships with Windows).
+
+          The exe is not code-signed, so SmartScreen may warn the first time: choose **More info → Run anyway**.
+
+          ### Files
+          | File | What it is | SHA-256 |
+          |---|---|---|
+          | DexySetup.exe | Installer (recommended) | ``$h1`` |
+          | Dexy.exe | The app on its own, no install | ``$h2`` |
+          "@ | Set-Content -Encoding utf8 notes.md
+          gh release create "v$env:VERSION" dist\DexySetup.exe dist\Dexy.exe `
+            --title "Dexy $env:VERSION" --notes-file notes.md --target $env:GITHUB_SHA
