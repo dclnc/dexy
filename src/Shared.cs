@@ -23,7 +23,7 @@ namespace Dexy
         {
             try
             {
-                using (var ev = EventWaitHandle.OpenExisting(name)) { ev.Set(); return true; }
+                using (var ev = EventWaitHandle.OpenExisting(name)) return ev.Set();
             }
             catch { return false; }
         }

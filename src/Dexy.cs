@@ -33,19 +33,22 @@ namespace Dexy
                     // Already running: forward the command and leave.
                     switch (cmd)
                     {
-                        case "--on": Ipc.Signal(Ipc.On); break;
-                        case "--off": Ipc.Signal(Ipc.Off); break;
-                        case "--toggle": Ipc.Signal(Ipc.Toggle); break;
-                        case "--quit": Ipc.Signal(Ipc.Quit); break;
-                        case "--tray": break;
+                        case "--on": return Forward(Ipc.On);
+                        case "--off": return Forward(Ipc.Off);
+                        case "--toggle": return Forward(Ipc.Toggle);
+                        case "--quit": return Forward(Ipc.Quit);
+                        case "--tray": return 0;
                         default:
                             Native.AllowSetForegroundWindow(-1);
-                            Ipc.Signal(Ipc.Show);
-                            break;
+                            return Forward(Ipc.Show);
                     }
+                }
+                if (cmd == "--quit") return 0;
+                if (cmd == "--off")
+                {
+                    if (Settings.Get("Awake", 0) == 1) Settings.Set("Awake", 0);
                     return 0;
                 }
-                if (cmd == "--quit" || cmd == "--off") return 0;
 
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
@@ -55,6 +58,18 @@ namespace Dexy
                 else if (cmd != "--tray") form.ShowMain();
                 Application.Run();
                 GC.KeepAlive(mutex);
+            }
+            return 0;
+        }
+
+        static int Forward(string name)
+        {
+            // The first process creates its mutex before the form registers command events.
+            var timer = Stopwatch.StartNew();
+            while (!Ipc.Signal(name))
+            {
+                if (timer.ElapsedMilliseconds >= 5000) return 1;
+                Thread.Sleep(25);
             }
             return 0;
         }

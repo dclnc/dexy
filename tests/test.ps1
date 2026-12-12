@@ -43,6 +43,18 @@ $u = Get-ItemProperty $uninstKey -ErrorAction SilentlyContinue
 Check 'Apps & features entry' ($u -and $u.DisplayName -eq 'Dexy' -and $u.QuietUninstallString -like "*Uninstall.exe*/S")
 
 Write-Host 'Run'
+# Simulate a primary instance that has claimed its mutex but is still loading.
+$instance = [Threading.Mutex]::new($false, 'Local\Dexy-6f1c2a.Instance')
+try {
+    $sender = Start-Process $app '--quit' -PassThru
+    Check 'quit waits for startup' (-not $sender.WaitForExit(500))
+    $eventHandle = [Threading.EventWaitHandle]::new($false, 'AutoReset', 'Local\Dexy-6f1c2a.Quit')
+    try {
+        Check 'quit delivered after startup' ($eventHandle.WaitOne(5000))
+        Check 'sender exits successfully' ($sender.WaitForExit(5000) -and $sender.ExitCode -eq 0)
+    } finally { $eventHandle.Dispose() }
+} finally { $instance.Dispose() }
+
 Start-Process $app '--tray'
 Check 'starts in tray' (WaitFor { (DexyProcs).Count -eq 1 })
 Start-Sleep -Milliseconds 500
@@ -63,6 +75,14 @@ Check 'off: state saved' ((Get-ItemProperty $settingsKey).Awake -eq 0)
 & $app --quit
 Check 'quit exits' (WaitFor { -not (DexyProcs) })
 Check 'quit releases request' (WaitFor { (Get-AwakeFlags) -eq $baseline } 3000)
+Check 'quit preserves On' ((Get-ItemProperty $settingsKey).Awake -eq 1)
+$p = Start-Process $app '--off' -PassThru
+Check 'off while stopped exits' ($p.WaitForExit(5000) -and $p.ExitCode -eq 0)
+Check 'off while stopped clears saved On' ((Get-ItemProperty $settingsKey).Awake -eq 0)
+Start-Process $app '--toggle'
+Check 'toggle from stopped saves On' (WaitFor { (Get-ItemProperty $settingsKey).Awake -eq 1 })
+& $app --quit
+Check 'toggle instance exits' (WaitFor { -not (DexyProcs) })
 Start-Process $app '--tray'
 Check 'restart restores On' (WaitFor { (Get-AwakeFlags) -band $ES_DISPLAY_REQUIRED } 5000)
 $p0 = DexyProcs | Select-Object -First 1

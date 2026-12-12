@@ -123,7 +123,7 @@ namespace Dexy
                         string path = null;
                         try { path = p.MainModule.FileName; } catch { }
                         if (p.WaitForExit(Math.Max(0, deadline - Environment.TickCount))) continue;
-                        if (path == null || IsUnder(path, Paths.Dir)) { p.Kill(); p.WaitForExit(3000); }
+                        if (path != null && Same(path, Paths.App)) { p.Kill(); p.WaitForExit(3000); }
                     }
                     catch { }
                 }
