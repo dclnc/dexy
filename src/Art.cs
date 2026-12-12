@@ -11,8 +11,8 @@ namespace Dexy
 {
     static class Art
     {
-        public static readonly Color BrandA = Color.FromArgb(0x9C, 0x8E, 0xFF);
-        public static readonly Color BrandB = Color.FromArgb(0x52, 0x48, 0xE4);
+        public static readonly Color BrandA = Color.FromArgb(55, 55, 55);
+        public static readonly Color BrandB = Color.FromArgb(6, 6, 6);
 
         public static GraphicsPath RoundRect(RectangleF r, float radius)
         {
@@ -112,14 +112,13 @@ namespace Dexy
             DrawEye(g, er, 1f, Color.White, Color.White, BrandB, Math.Max(1.25f, size * 0.07f));
         }
 
-        // Tray: brand tile with an open eye when on; a plain closed eye when off.
+        // Tray: use the taskbar contrast for both eye states.
         public static void DrawTray(Graphics g, float size, bool on, bool darkTaskbar)
         {
-            if (on) { DrawAppIcon(g, size); return; }
-            Color c = darkTaskbar ? Color.FromArgb(235, 255, 255, 255) : Color.FromArgb(230, 28, 28, 34);
+            Color c = darkTaskbar ? Color.FromArgb(235, 255, 255, 255) : Color.FromArgb(230, 28, 28, 28);
             float ew = size * 0.84f, eh = ew * 0.6f;
-            var er = new RectangleF((size - ew) / 2, (size - eh) / 2 - size * 0.1f, ew, eh);
-            DrawEye(g, er, 0f, c, c, c, Math.Max(1.4f, size * 0.1f));
+            var er = new RectangleF((size - ew) / 2, (size - eh) / 2 - (on ? 0 : size * 0.1f), ew, eh);
+            DrawEye(g, er, on ? 1f : 0f, c, c, darkTaskbar ? Color.Black : Color.White, Math.Max(1.4f, size * 0.1f));
         }
 
         public static Icon LoadAppIcon()

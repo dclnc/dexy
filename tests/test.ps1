@@ -26,6 +26,16 @@ function WaitFor([scriptblock]$cond, [int]$ms = 8000) {
 }
 function DexyProcs { @(Get-Process Dexy -ErrorAction SilentlyContinue) }
 function RunValue { (Get-ItemProperty $runKey -ErrorAction SilentlyContinue).Dexy }
+Add-Type -Namespace DexyTest -Name Badge -MemberDefinition @'
+[DllImport("user32.dll", CharSet = CharSet.Unicode)]
+static extern IntPtr FindWindow(string className, string title);
+[DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
+[DllImport("user32.dll")] static extern int GetWindowLong(IntPtr hwnd, int index);
+public static int VisibleStyles() {
+    IntPtr hwnd = FindWindow(null, "Dexy - Awake");
+    return IsWindowVisible(hwnd) ? GetWindowLong(hwnd, -20) : 0;
+}
+'@
 
 # Stop any dev copy so the test starts from a known state.
 if (DexyProcs) { Start-Process (Join-Path $root 'dist\Dexy.exe') '--quit'; [void](WaitFor { -not (DexyProcs) }) }
@@ -65,10 +75,14 @@ Check 'single instance' ((DexyProcs).Count -eq 1)
 Check 'on: display kept awake' (WaitFor { (Get-AwakeFlags) -band $ES_DISPLAY_REQUIRED } 3000)
 Check 'on: system kept awake' ((Get-AwakeFlags) -band $ES_SYSTEM_REQUIRED)
 Check 'on: state saved' ((Get-ItemProperty $settingsKey).Awake -eq 1)
+# Topmost, transparent, tool window, layered and no activation.
+$badgeStyles = 0x080800A8
+Check 'on: visible click-through badge' (WaitFor { ([DexyTest.Badge]::VisibleStyles() -band $badgeStyles) -eq $badgeStyles })
 
 & $app --off
 Check 'off: request released' (WaitFor { (Get-AwakeFlags) -eq $baseline } 3000)
 Check 'off: state saved' ((Get-ItemProperty $settingsKey).Awake -eq 0)
+Check 'off: badge hidden' (WaitFor { [DexyTest.Badge]::VisibleStyles() -eq 0 })
 
 & $app --on
 [void](WaitFor { (Get-AwakeFlags) -band $ES_DISPLAY_REQUIRED } 3000)
@@ -85,6 +99,7 @@ Check 'toggle from stopped saves On' (WaitFor { (Get-ItemProperty $settingsKey).
 Check 'toggle instance exits' (WaitFor { -not (DexyProcs) })
 Start-Process $app '--tray'
 Check 'restart restores On' (WaitFor { (Get-AwakeFlags) -band $ES_DISPLAY_REQUIRED } 5000)
+Check 'restart restores badge' (WaitFor { [DexyTest.Badge]::VisibleStyles() -ne 0 })
 $p0 = DexyProcs | Select-Object -First 1
 Check ('idle memory < 40 MB ({0:N1} MB)' -f ($p0.WorkingSet64 / 1MB)) ($p0.WorkingSet64 -lt 40MB)
 $cpu0 = $p0.TotalProcessorTime; Start-Sleep 3; $p0.Refresh()

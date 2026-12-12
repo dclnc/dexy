@@ -66,20 +66,17 @@ namespace Dexy
         {
             var p = new Palette();
             p.Dark = dark;
-            if (dark)
-            {
-                p.Bg = C(0x131316); p.Surface = C(0x202026); p.Text = C(0xEDEDF2); p.Muted = C(0x8B8B96);
-                p.Track = C(0x2A2A31); p.TrackHover = C(0x34343C); p.Accent = C(0x7C6CFF); p.AccentHover = C(0x8E80FF);
-                p.KnobOff = C(0xC9C9D1); p.Divider = C(0x232329); p.Focus = C(0xA79DFF);
-                p.Danger = C(0xFF6B6B); p.Success = C(0x34C77B);
-            }
-            else
-            {
-                p.Bg = C(0xF7F7F9); p.Surface = C(0xEAEAF0); p.Text = C(0x16161A); p.Muted = C(0x6C6C78);
-                p.Track = C(0xDCDCE3); p.TrackHover = C(0xD0D0D9); p.Accent = C(0x6252F5); p.AccentHover = C(0x7466FF);
-                p.KnobOff = C(0xFFFFFF); p.Divider = C(0xE4E4EA); p.Focus = C(0x6252F5);
-                p.Danger = C(0xD93838); p.Success = C(0x1F9D5C);
-            }
+            p.Bg = C(dark ? 0x101010 : 0xFAFAFA);
+            p.Surface = C(dark ? 0x212121 : 0xEEEEEE);
+            p.Text = C(dark ? 0xFFFFFF : 0x101010);
+            p.Muted = C(dark ? 0xADADAD : 0x606060);
+            p.Track = C(dark ? 0x393939 : 0xCCCCCC);
+            p.TrackHover = C(dark ? 0x505050 : 0xBBBBBB);
+            p.Accent = p.Text;
+            p.AccentHover = C(dark ? 0xDEDEDE : 0x303030);
+            p.KnobOff = C(dark ? 0xC5C5C5 : 0x555555);
+            p.Divider = C(dark ? 0x303030 : 0xDDDDDD);
+            p.Focus = p.Success = p.Danger = p.Text;
             return p;
         }
 

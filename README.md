@@ -8,9 +8,10 @@ Keeps your PC and screen awake while it's on.
 **Download:** get `DexySetup.exe` from the [latest release](https://github.com/dclnc/dexy/releases/latest).
 
 ## Using it
-- Big switch: awake on/off. Closing the window keeps Dexy in the tray; right-click the tray icon to quit.
+- Click the top row to switch between Awake and Idle. Closing the window keeps Dexy in the tray. Right-click the tray icon to quit.
+- Show awake badge displays a small, click-through indicator at the bottom right of your primary display while Dexy is awake. Turn it off to hide the badge without changing the power request.
 - Start with Windows: launches into the tray at sign-in and restores the last on/off state.
-- Theme button (bottom right): Auto → Light → Dark.
+- Right-click the tray icon and choose Theme to switch between Dark (default), Light and Auto.
 - Keyboard: Space toggles, Tab moves between controls, Esc hides.
 - Command line: `Dexy.exe --on | --off | --toggle | --quit`.
 

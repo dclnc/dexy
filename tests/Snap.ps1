@@ -1,15 +1,22 @@
 # UI helper: capture the Dexy window to PNG and click inside it (client coords in 96-dpi units).
-param([string]$Out, [string]$Click, [string]$Proc = 'Dexy')
+param([string]$Out, [string]$Click, [string]$Proc = 'Dexy', [switch]$Badge)
 Add-Type -AssemblyName System.Drawing
 Add-Type -Namespace DexyTest -Name Win -MemberDefinition @'
 [DllImport("user32.dll")] public static extern bool PrintWindow(System.IntPtr h, System.IntPtr dc, uint f);
 [DllImport("user32.dll")] public static extern bool GetWindowRect(System.IntPtr h, out RECT r);
 [DllImport("user32.dll")] public static extern System.IntPtr SendMessage(System.IntPtr h, uint m, System.IntPtr w, System.IntPtr l);
 [DllImport("user32.dll")] public static extern uint GetDpiForWindow(System.IntPtr h);
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern System.IntPtr FindWindow(System.IntPtr cls, string title);
+[DllImport("user32.dll")] public static extern bool IsWindowVisible(System.IntPtr h);
 public struct RECT { public int L, T, R, B; }
 '@
-$h = (Get-Process $Proc |Where-Object MainWindowHandle -ne 0 | Select-Object -First 1).MainWindowHandle
-if (-not $h) { throw 'Dexy window not found' }
+if ($Proc -eq 'Dexy') {
+    $title = if ($Badge) { 'Dexy - Awake' } else { 'Dexy' }
+    $h = [DexyTest.Win]::FindWindow([IntPtr]::Zero, $title)
+} else {
+    $h = (Get-Process $Proc | Where-Object MainWindowHandle -ne 0 | Select-Object -First 1).MainWindowHandle
+}
+if (-not $h -or -not [DexyTest.Win]::IsWindowVisible($h)) { throw 'Dexy window not found' }
 $scale = [DexyTest.Win]::GetDpiForWindow($h) / 96.0
 if ($Click) {
     $x, $y = $Click -split ',' | ForEach-Object { [int]([double]$_ * $scale) }

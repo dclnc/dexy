@@ -258,7 +258,7 @@ namespace Dexy
         {
             this.uninstall = uninstall;
             using (var g = Graphics.FromHwnd(IntPtr.Zero)) s = g.DpiX / 96f;
-            pal = Palette.For(ThemeInfo.AppsDark());
+            pal = Palette.For(true);
 
             Text = uninstall ? "Uninstall Dexy" : "Dexy Setup";
             Icon = Art.LoadAppIcon() ?? Icon;
@@ -324,7 +324,7 @@ namespace Dexy
                 var b = new RectangleF(rIcon.Right - d * 0.7f, rIcon.Bottom - d * 0.7f, d, d);
                 using (var br = new SolidBrush(pal.Bg)) g.FillEllipse(br, RectangleF.Inflate(b, 3 * s, 3 * s));
                 using (var br = new SolidBrush(pal.Success)) g.FillEllipse(br, b);
-                using (var pen = new Pen(Color.White, 2.6f * s))
+                using (var pen = new Pen(pal.Bg, 2.6f * s))
                 {
                     pen.StartCap = pen.EndCap = LineCap.Round;
                     pen.LineJoin = LineJoin.Round;
@@ -351,7 +351,7 @@ namespace Dexy
             using (var b = new SolidBrush(bc))
                 g.FillPath(b, p);
             TextRenderer.DrawText(g, ButtonText, buttonFont, Rectangle.Round(rButton),
-                state == St.Busy ? pal.Muted : Color.White, bc, center);
+                state == St.Busy ? pal.Muted : pal.Bg, bc, center);
         }
 
         void Act()
