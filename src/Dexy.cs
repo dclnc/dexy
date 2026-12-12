@@ -6,6 +6,7 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows.Forms;
 using Microsoft.Win32;
@@ -99,12 +100,7 @@ namespace Dexy
             ShowInTaskbar = false;
             TopMost = true;
             AutoScaleMode = AutoScaleMode.None;
-            BackColor = Color.FromArgb(12, 12, 12);
-            Opacity = 0.92;
-            DoubleBuffered = true;
-            ClientSize = new Size(Px(98), Px(32));
-            using (var path = Art.RoundRect(ClientRectangle, Height / 2f))
-                Region = new Region(path);
+            ClientSize = new Size(Px(32), Px(32));
         }
 
         int Px(int n) { return (int)Math.Round(n * scale); }
@@ -125,22 +121,64 @@ namespace Dexy
         public void UpdateVisibility(bool show)
         {
             if (!show) { Hide(); return; }
-            Rectangle area = Screen.PrimaryScreen.WorkingArea;
-            Location = new Point(area.Right - Width - Px(16), area.Bottom - Height - Px(16));
+            Rectangle area = Screen.PrimaryScreen.Bounds;
+            Location = new Point(area.Left + Px(2), area.Top + Px(2));
             if (!Visible) Show();
+            PaintDot();
         }
 
-        protected override void OnPaint(PaintEventArgs e)
+        // Per-pixel alpha lets the glow fade into whatever is behind the dot.
+        Bitmap RenderDot()
         {
-            Graphics g = e.Graphics;
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            using (var path = Art.RoundRect(new RectangleF(1, 1, Width - 2, Height - 2), Height / 2f))
-            using (var pen = new Pen(Color.DimGray, scale))
-                g.DrawPath(pen, path);
-            Art.DrawEye(g, new RectangleF(Px(12), Px(11), Px(18), Px(10)), 1, Color.White, Color.White, BackColor, 1.6f * scale);
-            using (var font = new Font("Segoe UI", 12 * scale, FontStyle.Bold, GraphicsUnit.Pixel))
-                TextRenderer.DrawText(g, "Awake", font, new Rectangle(Px(38), 0, Px(56), Height),
-                    Color.White, BackColor, TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.SingleLine);
+            var bitmap = new Bitmap(Width, Height, PixelFormat.Format32bppPArgb);
+            for (int y = 0; y < Height; y++)
+            for (int x = 0; x < Width; x++)
+            {
+                double dx = x + 0.5 - Width / 2.0, dy = y + 0.5 - Height / 2.0;
+                double r = Math.Sqrt(dx * dx + dy * dy) / scale;
+                double glow = 0.8 * Math.Exp(-r * r / 42);
+                // A thin shadow keeps the white core visible on light backgrounds.
+                double rim = 0.6 * Math.Exp(-Math.Pow((r - 5) / 0.95, 2));
+                double core = Math.Max(0, Math.Min(1, (4 - r) * scale + 0.5));
+                double white = core + (1 - core) * (1 - rim) * glow;
+                double alpha = white + (1 - core) * rim;
+                int value = (int)Math.Round(255 * white / alpha);
+                bitmap.SetPixel(x, y, Color.FromArgb((int)Math.Round(255 * alpha), value, value, value));
+            }
+            return bitmap;
+        }
+
+        [DllImport("gdi32.dll")] static extern IntPtr CreateCompatibleDC(IntPtr dc);
+        [DllImport("gdi32.dll")] static extern IntPtr SelectObject(IntPtr dc, IntPtr obj);
+        [DllImport("gdi32.dll")] static extern bool DeleteObject(IntPtr obj);
+        [DllImport("gdi32.dll")] static extern bool DeleteDC(IntPtr dc);
+        [DllImport("user32.dll", SetLastError = true)]
+        static extern bool UpdateLayeredWindow(IntPtr hwnd, IntPtr dest, IntPtr position, ref Size size,
+            IntPtr source, ref Point origin, int key, ref int blend, int flags);
+
+        void PaintDot()
+        {
+            using (var dot = RenderDot())
+            {
+                IntPtr image = dot.GetHbitmap(Color.FromArgb(0));
+                IntPtr dc = CreateCompatibleDC(IntPtr.Zero);
+                IntPtr old = SelectObject(dc, image);
+                try
+                {
+                    Size size = dot.Size;
+                    Point origin = Point.Empty;
+                    int blend = 0x01FF0000; // AC_SRC_OVER, full opacity, AC_SRC_ALPHA
+                    if (!UpdateLayeredWindow(Handle, IntPtr.Zero, IntPtr.Zero, ref size, dc,
+                        ref origin, 0, ref blend, 2))
+                        throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+                }
+                finally
+                {
+                    SelectObject(dc, old);
+                    DeleteDC(dc);
+                    DeleteObject(image);
+                }
+            }
         }
     }
 
@@ -454,7 +492,7 @@ namespace Dexy
                 for (int i = 0; i < 4; i++)
                     g.DrawRectangle(pen, (22 + 8 * (i % 2)) * s, (127 + 8 * (i / 2)) * s, 5.5f * s, 5.5f * s);
             }
-            DrawLabel(g, "Show awake badge", labelFont, 51, 77, 180, 38, pal.Text);
+            DrawLabel(g, "Show awake dot", labelFont, 51, 77, 180, 38, pal.Text);
             DrawLabel(g, "Start with Windows", labelFont, 51, 115, 180, 38, pal.Text);
             DrawSwitch(g, rBadge, Ease(aBadge), hover == IdBadge, 3 * s);
             DrawSwitch(g, rStart, Ease(aStart), hover == IdStart, 3 * s);

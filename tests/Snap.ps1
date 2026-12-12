@@ -8,6 +8,16 @@ Add-Type -Namespace DexyTest -Name Win -MemberDefinition @'
 [DllImport("user32.dll")] public static extern uint GetDpiForWindow(System.IntPtr h);
 [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern System.IntPtr FindWindow(System.IntPtr cls, string title);
 [DllImport("user32.dll")] public static extern bool IsWindowVisible(System.IntPtr h);
+[DllImport("user32.dll")] static extern System.IntPtr GetDC(System.IntPtr h);
+[DllImport("user32.dll")] static extern int ReleaseDC(System.IntPtr h, System.IntPtr dc);
+[DllImport("gdi32.dll")] static extern bool BitBlt(System.IntPtr dst, int x, int y, int w, int h, System.IntPtr src, int sx, int sy, int op);
+public static bool CaptureDot(System.IntPtr dc, RECT r) {
+    var screen = GetDC(System.IntPtr.Zero);
+    try {
+        // Include layered windows in the small area behind the dot.
+        return BitBlt(dc, 0, 0, r.R-r.L, r.B-r.T, screen, r.L, r.T, 0x40CC0020);
+    } finally { ReleaseDC(System.IntPtr.Zero, screen); }
+}
 public struct RECT { public int L, T, R, B; }
 '@
 if ($Proc -eq 'Dexy') {
@@ -31,6 +41,8 @@ if ($Out) {
     $r = New-Object DexyTest.Win+RECT; [void][DexyTest.Win]::GetWindowRect($h, [ref]$r)
     $bmp = New-Object Drawing.Bitmap ($r.R - $r.L), ($r.B - $r.T)
     $g = [Drawing.Graphics]::FromImage($bmp); $dc = $g.GetHdc()
-    [void][DexyTest.Win]::PrintWindow($h, $dc, 2); $g.ReleaseHdc($dc); $g.Dispose()
+    if ($Badge) { [void][DexyTest.Win]::CaptureDot($dc, $r) }
+    else { [void][DexyTest.Win]::PrintWindow($h, $dc, 2) }
+    $g.ReleaseHdc($dc); $g.Dispose()
     $bmp.Save($Out); $bmp.Dispose()
 }
