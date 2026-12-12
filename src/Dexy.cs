@@ -122,7 +122,7 @@ namespace Dexy
         {
             if (!show) { Hide(); return; }
             Rectangle area = Screen.PrimaryScreen.Bounds;
-            Location = new Point(area.Left + Px(2), area.Top + Px(2));
+            Location = new Point(area.Left + Px(2), area.Bottom - Height - Px(2));
             if (!Visible) Show();
             PaintDot();
         }

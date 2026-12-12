@@ -9,7 +9,7 @@ Keeps your PC and screen awake while it's on.
 
 ## Using it
 - Click the top row to switch between Awake and Idle. Closing the window keeps Dexy in the tray. Right-click the tray icon to quit.
-- Show awake dot displays a glowing white dot in the top-left corner of your primary display while Dexy is awake. Clicks pass through it. Turn it off to hide the dot without changing the power request.
+- Show awake dot displays a glowing white dot in the bottom-left corner of your primary display while Dexy is awake. Clicks pass through it. Turn it off to hide the dot without changing the power request.
 - Start with Windows: launches into the tray at sign-in and restores the last on/off state.
 - Right-click the tray icon and choose Theme to switch between Dark (default), Light and Auto.
 - Keyboard: Space toggles, Tab moves between controls, Esc hides.
