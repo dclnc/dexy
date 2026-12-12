@@ -18,8 +18,8 @@ using Microsoft.Win32;
 [assembly: AssemblyProduct("Dexy")]
 [assembly: AssemblyDescription("Installs or removes Dexy.")]
 [assembly: AssemblyCompany("Dexy")]
-[assembly: AssemblyVersion("1.0.0.0")]
-[assembly: AssemblyFileVersion("1.0.0.0")]
+[assembly: AssemblyVersion("1.1.0.0")]
+[assembly: AssemblyFileVersion("1.1.0.0")]
 
 namespace Dexy
 {
@@ -46,7 +46,7 @@ namespace Dexy
 
     static class Installer
     {
-        public const string Version = "1.0.0";
+        public const string Version = "1.1.0";
 
         public static void Install()
         {
