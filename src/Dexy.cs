@@ -121,7 +121,8 @@ namespace Dexy
         public void UpdateVisibility(bool show)
         {
             if (!show) { Hide(); return; }
-            Rectangle area = Screen.PrimaryScreen.Bounds;
+            // The taskbar can rise above even a topmost window.
+            Rectangle area = Screen.PrimaryScreen.WorkingArea;
             Location = new Point(area.Left + Px(2), area.Bottom - Height - Px(2));
             if (!Visible) Show();
             PaintDot();
