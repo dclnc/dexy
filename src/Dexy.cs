@@ -15,8 +15,8 @@ using Microsoft.Win32;
 [assembly: AssemblyProduct("Dexy")]
 [assembly: AssemblyDescription("Keeps your PC and screen awake.")]
 [assembly: AssemblyCompany("Dexy")]
-[assembly: AssemblyVersion("1.1.0.0")]
-[assembly: AssemblyFileVersion("1.1.0.0")]
+[assembly: AssemblyVersion("1.1.1.0")]
+[assembly: AssemblyFileVersion("1.1.1.0")]
 
 namespace Dexy
 {

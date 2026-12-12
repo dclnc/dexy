@@ -2,8 +2,8 @@
 # with DexySetup.exe (installer) and Dexy.exe (no-install copy) attached.
 #
 # Start it either way:
-#   - Actions tab -> Release -> Run workflow, enter the version (e.g. 1.1.0)
-#   - push a tag:  git tag v1.1.0 && git push origin v1.1.0
+#   - Actions tab -> Release -> Run workflow, enter the version (e.g. 1.1.1)
+#   - push a tag:  git tag v1.1.1 && git push origin v1.1.1
 # Pull requests run the build and test only, without publishing.
 name: Release
 
@@ -13,7 +13,7 @@ on:
       version:
         description: Version to release, without the v (must match Installer.Version in src/Setup.cs)
         required: true
-        default: 1.1.0
+        default: 1.1.1
       skip_tests:
         description: Publish even if tests\test.ps1 is skipped
         type: boolean
@@ -60,7 +60,7 @@ jobs:
           $h1 = (Get-FileHash dist\DexySetup.exe -Algorithm SHA256).Hash.ToLower()
           $h2 = (Get-FileHash dist\Dexy.exe -Algorithm SHA256).Hash.ToLower()
           @"
-          Dexy $($env:VERSION): keeps your PC and screen awake while it's on.
+          Dexy $($env:VERSION) keeps your PC and screen awake. The awake dot now sits clear of the Windows taskbar in the bottom-left corner of your desktop.
 
           ### Install
           Download **DexySetup.exe** and run it. It installs for the current user only (no admin prompt) into ``%LOCALAPPDATA%\Programs\Dexy`` and adds a Start menu entry. Uninstall from Settings → Apps → Dexy.
