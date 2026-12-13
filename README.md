@@ -35,4 +35,4 @@ To build the same binaries on Linux or macOS (needs the .NET SDK, Mono with libg
 `tests\test.ps1` installs, exercises and uninstalls Dexy, checking files, registry, Start menu, the system power state and idle cost.
 
 ## Releasing
-Actions → **Release** → Run workflow, with the version from `Installer.Version` in `src/Setup.cs` (or push a `v1.2.3` tag). It builds on Windows, runs `tests\test.ps1`, and publishes a release with `DexySetup.exe` and `Dexy.exe` attached.
+Actions → **Release** → Run workflow, with the version from `Product.Version` in `src/Shared.cs` (and the `version` in `src/app.manifest`) (or push a `v1.2.3` tag). It builds on Windows, runs `tests\test.ps1`, and publishes a release with `DexySetup.exe` and `Dexy.exe` attached.

@@ -11,8 +11,14 @@ namespace Dexy
 {
     static class Art
     {
-        public static readonly Color BrandA = Color.FromArgb(55, 55, 55);
-        public static readonly Color BrandB = Color.FromArgb(6, 6, 6);
+        static readonly Color BrandA = Color.FromArgb(55, 55, 55);
+        static readonly Color BrandB = Color.FromArgb(6, 6, 6);
+
+        public static void Smooth(Graphics g)
+        {
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+        }
 
         public static GraphicsPath RoundRect(RectangleF r, float radius)
         {
@@ -131,15 +137,17 @@ namespace Dexy
             catch { return null; }
         }
 
-        public static Bitmap Render(int size)
+        public static Bitmap Render(int size) { return Render(size, g => DrawAppIcon(g, size)); }
+
+        // A transparent size x size bitmap with draw's artwork on it.
+        public static Bitmap Render(int size, Action<Graphics> draw)
         {
             var bmp = new Bitmap(size, size, PixelFormat.Format32bppArgb);
             using (var g = Graphics.FromImage(bmp))
             {
-                g.SmoothingMode = SmoothingMode.AntiAlias;
-                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                Smooth(g);
                 g.Clear(Color.Transparent);
-                DrawAppIcon(g, size);
+                draw(g);
             }
             return bmp;
         }

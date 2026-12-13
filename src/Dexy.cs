@@ -3,7 +3,6 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
-using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.Reflection;
 using System.Runtime.InteropServices;
@@ -12,11 +11,7 @@ using System.Windows.Forms;
 using Microsoft.Win32;
 
 [assembly: AssemblyTitle("Dexy")]
-[assembly: AssemblyProduct("Dexy")]
 [assembly: AssemblyDescription("Keeps your PC and screen awake.")]
-[assembly: AssemblyCompany("Dexy")]
-[assembly: AssemblyVersion("1.1.1.0")]
-[assembly: AssemblyFileVersion("1.1.1.0")]
 
 namespace Dexy
 {
@@ -183,62 +178,45 @@ namespace Dexy
         }
     }
 
-    sealed class MainForm : Form
+    sealed class MainForm : PanelForm
     {
-        const int IdMain = 0, IdBadge = 1, IdStart = 2;
+        // Rows in screen and Tab order; each has a switch.
+        const int IdMain = 0, IdBadge = 1, IdStart = 2, Rows = 3;
         static readonly string[] ThemeNames = { "Auto", "Light", "Dark" };
 
-        readonly float s;
         readonly Font labelFont, titleFont;
         readonly AwakeBadge badge;
-        readonly MenuItem miTheme;
+        readonly MenuItem miAwake, miTheme;
         readonly System.Windows.Forms.Timer anim = new System.Windows.Forms.Timer();
         readonly NotifyIcon tray = new NotifyIcon();
-        readonly MenuItem miAwake;
         readonly List<EventWaitHandle> events = new List<EventWaitHandle>();
-        readonly RectangleF rEye, rMain, rStart, rBadge;
+        readonly RectangleF rEye;
+        readonly RectangleF[] rows, switches;
+        readonly float[] shown = new float[Rows]; // each switch's animated position, 0 off to 1 on
 
-        Palette pal;
         int themeMode; // 0 auto, 1 light, 2 dark
         bool awake, showBadge, startup, quitting, showFocus;
-        float aMain, aBadge, aStart;
         long lastTick;
         int hover = -1, pressed = -1, focus = -1;
         IntPtr hOn, hOff;
 
         public bool Awake { get { return awake; } }
 
-        public MainForm()
+        public MainForm() : base("Dexy", 296, 162)
         {
-            using (var g = Graphics.FromHwnd(IntPtr.Zero)) s = g.DpiX / 96f;
-
-            Text = "Dexy";
-            Icon = Art.LoadAppIcon() ?? Icon;
-            FormBorderStyle = FormBorderStyle.FixedSingle;
-            MaximizeBox = false;
-            MinimizeBox = false; // closing already tucks Dexy into the tray
-            StartPosition = FormStartPosition.CenterScreen;
-            AutoScaleMode = AutoScaleMode.None;
-            ClientSize = new Size(Px(296), Px(162));
-            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer |
-                     ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
-            labelFont = new Font(PickFont(), 13f * s, FontStyle.Regular, GraphicsUnit.Pixel);
-
+            labelFont = new Font(PickFont("Segoe UI Variable Text", "Segoe UI"), 13f * s, FontStyle.Regular, GraphicsUnit.Pixel);
             titleFont = new Font(labelFont.FontFamily, 21f * s, FontStyle.Bold, GraphicsUnit.Pixel);
             rEye = R(21, 22, 40, 24);
-            rMain = R(216, 18, 60, 34);
-            rBadge = R(240, 86, 36, 20);
-            rStart = R(240, 124, 36, 20);
+            rows = new[] { R(8, 0, 280, 70), R(8, 77, 280, 38), R(8, 115, 280, 38) };
+            switches = new[] { R(216, 18, 60, 34), R(240, 86, 36, 20), R(240, 124, 36, 20) };
 
             badge = new AwakeBadge(s);
             showBadge = Settings.Get("Badge", 1) == 1;
-            aBadge = showBadge ? 1 : 0;
             themeMode = Math.Max(0, Math.Min(2, Settings.Get("Theme", 2)));
             awake = Settings.Get("Awake", 0) == 1;
             try { Startup.Repair(Application.ExecutablePath); } catch { }
             startup = Startup.IsEnabled();
-            aMain = awake ? 1 : 0;
-            aStart = startup ? 1 : 0;
+            SnapSwitches();
 
             anim.Interval = 10;
             anim.Tick += OnAnim;
@@ -262,7 +240,7 @@ namespace Dexy
             tray.Visible = true;
             UpdateBadge();
 
-            IntPtr h = Handle; // create the window now so commands work while hidden in the tray
+            if (!IsHandleCreated) CreateHandle(); // now, so commands work while hidden in the tray
             Listen(Ipc.Show, ShowMain);
             Listen(Ipc.On, () => SetAwake(true));
             Listen(Ipc.Off, () => SetAwake(false));
@@ -272,41 +250,33 @@ namespace Dexy
             SystemEvents.DisplaySettingsChanged += OnDisplayChanged;
         }
 
-        int Px(float v) { return (int)Math.Round(v * s); }
-        RectangleF R(float x, float y, float w, float h) { return new RectangleF(x * s, y * s, w * s, h * s); }
-
-        static string PickFont()
-        {
-            foreach (var name in new[] { "Segoe UI Variable Text", "Segoe UI" })
-                using (var f = new Font(name, 10f))
-                    if (f.Name == name) return name;
-            return SystemFonts.MessageBoxFont.Name;
-        }
-
-        void Listen(string name, Action action)
+        void Listen(string name, MethodInvoker action)
         {
             try
             {
                 bool created;
                 var ev = new EventWaitHandle(false, EventResetMode.AutoReset, name, out created);
                 events.Add(ev);
-                ThreadPool.RegisterWaitForSingleObject(ev, delegate
-                {
-                    try { if (IsHandleCreated && !IsDisposed) BeginInvoke(action); } catch { }
-                }, null, Timeout.Infinite, false);
+                ThreadPool.RegisterWaitForSingleObject(ev, delegate { Post(action); }, null, Timeout.Infinite, false);
             }
             catch { }
         }
 
+        // Runs action on the UI thread; callers may be on other threads, or late while the window closes.
+        void Post(MethodInvoker action)
+        {
+            try { if (IsHandleCreated && !IsDisposed) BeginInvoke(action); } catch (InvalidOperationException) { }
+        }
+
         // ---- state ----
+
+        bool IsOn(int id) { return id == IdMain ? awake : id == IdBadge ? showBadge : startup; }
 
         public void ShowMain()
         {
             if (!Visible)
             {
-                aMain = awake ? 1 : 0;
-                aStart = startup ? 1 : 0;
-                aBadge = showBadge ? 1 : 0;
+                SnapSwitches();
                 Show();
             }
             if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
@@ -338,10 +308,7 @@ namespace Dexy
 
         void UpdateBadge() { badge.UpdateVisibility(!quitting && awake && showBadge); }
 
-        void OnDisplayChanged(object sender, EventArgs e)
-        {
-            try { if (IsHandleCreated) BeginInvoke((MethodInvoker)UpdateBadge); } catch (InvalidOperationException) { }
-        }
+        void OnDisplayChanged(object sender, EventArgs e) { Post(UpdateBadge); }
 
         void SetTheme(int mode)
         {
@@ -370,7 +337,6 @@ namespace Dexy
             UpdateBadge();
             Power.Apply(false); // keeps the saved preference; only releases the request
             tray.Visible = false;
-            SystemEvents.UserPreferenceChanged -= OnPrefChanged;
             Application.Exit();
         }
 
@@ -380,20 +346,16 @@ namespace Dexy
         {
             bool dark = themeMode == 2 || (themeMode == 0 && ThemeInfo.AppsDark());
             foreach (MenuItem item in miTheme.MenuItems) item.Checked = item.Index == themeMode;
-            pal = Palette.For(dark);
-            BackColor = pal.Bg;
-            if (IsHandleCreated) ThemeInfo.ApplyTitleBar(Handle, pal);
+            SetPalette(Palette.For(dark));
             Native.SetMenuTheme(dark);
             BuildTrayIcons();
-            Invalidate();
         }
 
         void OnPrefChanged(object sender, UserPreferenceChangedEventArgs e)
         {
-            if (e.Category == UserPreferenceCategory.Desktop) OnDisplayChanged(sender, e);
-            if (e.Category != UserPreferenceCategory.General && e.Category != UserPreferenceCategory.Color &&
-                e.Category != UserPreferenceCategory.VisualStyle) return;
-            try { if (IsHandleCreated) BeginInvoke((MethodInvoker)ApplyTheme); } catch { }
+            if (e.Category == UserPreferenceCategory.Desktop) Post(UpdateBadge); // the taskbar may have moved
+            if (e.Category == UserPreferenceCategory.General || e.Category == UserPreferenceCategory.Color ||
+                e.Category == UserPreferenceCategory.VisualStyle) Post(ApplyTheme);
         }
 
         void BuildTrayIcons()
@@ -404,22 +366,17 @@ namespace Dexy
             hOn = MakeIcon(sz, true, dark);
             hOff = MakeIcon(sz, false, dark);
             UpdateTray();
-            if (oldOn != IntPtr.Zero) Native.DestroyIcon(oldOn);
-            if (oldOff != IntPtr.Zero) Native.DestroyIcon(oldOff);
+            DestroyIcons(oldOn, oldOff);
         }
 
         static IntPtr MakeIcon(int sz, bool on, bool darkTaskbar)
         {
-            using (var bmp = new Bitmap(sz, sz, PixelFormat.Format32bppArgb))
-            {
-                using (var g = Graphics.FromImage(bmp))
-                {
-                    g.SmoothingMode = SmoothingMode.AntiAlias;
-                    g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-                    Art.DrawTray(g, sz, on, darkTaskbar);
-                }
-                return bmp.GetHicon();
-            }
+            using (var bmp = Art.Render(sz, g => Art.DrawTray(g, sz, on, darkTaskbar))) return bmp.GetHicon();
+        }
+
+        static void DestroyIcons(params IntPtr[] icons)
+        {
+            foreach (var h in icons) if (h != IntPtr.Zero) Native.DestroyIcon(h);
         }
 
         void UpdateTray()
@@ -431,15 +388,14 @@ namespace Dexy
 
         // ---- animation ----
 
+        void SnapSwitches()
+        {
+            for (int i = 0; i < Rows; i++) shown[i] = IsOn(i) ? 1 : 0;
+        }
+
         void Animate()
         {
-            if (!Visible)
-            {
-                aMain = awake ? 1 : 0;
-                aStart = startup ? 1 : 0;
-                aBadge = showBadge ? 1 : 0;
-                return;
-            }
+            if (!Visible) { SnapSwitches(); return; }
             lastTick = Stopwatch.GetTimestamp();
             anim.Start();
         }
@@ -449,37 +405,30 @@ namespace Dexy
             long now = Stopwatch.GetTimestamp();
             float step = (now - lastTick) / (float)Stopwatch.Frequency / 0.2f;
             lastTick = now;
-            float tm = awake ? 1 : 0, ts = startup ? 1 : 0, tb = showBadge ? 1 : 0;
-            aMain = Toward(aMain, tm, step);
-            aStart = Toward(aStart, ts, step);
-            aBadge = Toward(aBadge, tb, step);
-            if (aMain == tm && aStart == ts && aBadge == tb) anim.Stop();
+            bool done = true;
+            for (int i = 0; i < Rows; i++)
+            {
+                float target = IsOn(i) ? 1 : 0;
+                shown[i] = shown[i] < target ? Math.Min(target, shown[i] + step) : Math.Max(target, shown[i] - step);
+                done &= shown[i] == target;
+            }
+            if (done) anim.Stop();
             Invalidate();
-        }
-
-        static float Toward(float v, float target, float step)
-        {
-            return v < target ? Math.Min(target, v + step) : Math.Max(target, v - step);
         }
 
         static float Ease(float t) { return t * t * (3 - 2 * t); }
 
         // ---- painting ----
 
-        protected override void OnPaintBackground(PaintEventArgs e) { }
-
         protected override void OnPaint(PaintEventArgs e)
         {
+            base.OnPaint(e);
             Graphics g = e.Graphics;
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-            g.Clear(pal.Bg);
 
-            float m = Ease(aMain);
+            float m = Ease(shown[IdMain]);
             Art.DrawEye(g, rEye, m, Palette.Lerp(pal.Muted, pal.Text, m), pal.Text, pal.Bg, 2.3f * s);
             DrawLabel(g, awake ? "Awake" : "Idle", titleFont, 76, 10, 128, 29, pal.Text);
             DrawLabel(g, awake ? "Sleep prevented" : "Sleep allowed", labelFont, 77, 38, 132, 20, pal.Muted);
-            DrawSwitch(g, rMain, m, hover == IdMain, 4 * s);
 
             using (var pen = new Pen(pal.Divider, Math.Max(1f, s)))
                 g.DrawLine(pen, 18 * s, 70 * s, 278 * s, 70 * s);
@@ -495,14 +444,15 @@ namespace Dexy
             }
             DrawLabel(g, "Show awake dot", labelFont, 51, 77, 180, 38, pal.Text);
             DrawLabel(g, "Start with Windows", labelFont, 51, 115, 180, 38, pal.Text);
-            DrawSwitch(g, rBadge, Ease(aBadge), hover == IdBadge, 3 * s);
-            DrawSwitch(g, rStart, Ease(aStart), hover == IdStart, 3 * s);
+
+            for (int i = 0; i < Rows; i++)
+                DrawSwitch(g, switches[i], Ease(shown[i]), hover == i, (i == IdMain ? 4 : 3) * s);
 
             if (showFocus && focus >= 0 && ContainsFocus)
             {
-                RectangleF fr = focus == IdMain ? rMain : focus == IdStart ? rStart : rBadge;
+                RectangleF fr = switches[focus];
                 fr.Inflate(4 * s, 4 * s);
-                using (var pen = new Pen(pal.Focus, 1.5f * s))
+                using (var pen = new Pen(pal.Text, 1.5f * s))
                 using (var p = Art.RoundRect(fr, fr.Height / 2))
                     g.DrawPath(pen, p);
             }
@@ -535,10 +485,15 @@ namespace Dexy
 
         int Hit(Point p)
         {
-            if (R(8, 0, 280, 70).Contains(p)) return IdMain;
-            if (R(8, 77, 280, 38).Contains(p)) return IdBadge;
-            if (R(8, 115, 280, 38).Contains(p)) return IdStart;
+            for (int i = 0; i < Rows; i++) if (rows[i].Contains(p)) return i;
             return -1;
+        }
+
+        void SetShowFocus(bool show)
+        {
+            if (showFocus == show) return;
+            showFocus = show;
+            Invalidate();
         }
 
         protected override void OnMouseMove(MouseEventArgs e)
@@ -564,7 +519,7 @@ namespace Dexy
             base.OnMouseDown(e);
             if (e.Button != MouseButtons.Left) return;
             pressed = Hit(e.Location);
-            if (showFocus) { showFocus = false; Invalidate(); }
+            SetShowFocus(false);
         }
 
         protected override void OnMouseUp(MouseEventArgs e)
@@ -581,9 +536,9 @@ namespace Dexy
             switch (keyData)
             {
                 case Keys.Tab:
-                    focus = (focus + 1) % 3; showFocus = true; Invalidate(); return true;
+                    focus = (focus + 1) % Rows; showFocus = true; Invalidate(); return true;
                 case Keys.Shift | Keys.Tab:
-                    focus = focus <= 0 ? 2 : focus - 1; showFocus = true; Invalidate(); return true;
+                    focus = focus <= 0 ? Rows - 1 : focus - 1; showFocus = true; Invalidate(); return true;
                 case Keys.Space:
                 case Keys.Enter:
                     Press(focus < 0 ? IdMain : focus); return true;
@@ -595,12 +550,6 @@ namespace Dexy
 
         // ---- window lifetime ----
 
-        protected override void OnHandleCreated(EventArgs e)
-        {
-            base.OnHandleCreated(e);
-            if (pal != null) ThemeInfo.ApplyTitleBar(Handle, pal);
-        }
-
         protected override void OnActivated(EventArgs e)
         {
             base.OnActivated(e);
@@ -611,7 +560,7 @@ namespace Dexy
         protected override void OnDeactivate(EventArgs e)
         {
             base.OnDeactivate(e);
-            if (showFocus) { showFocus = false; Invalidate(); }
+            SetShowFocus(false);
         }
 
         protected override void OnFormClosing(FormClosingEventArgs e)
@@ -628,17 +577,16 @@ namespace Dexy
         protected override void OnFormClosed(FormClosedEventArgs e)
         {
             base.OnFormClosed(e);
+            SystemEvents.UserPreferenceChanged -= OnPrefChanged;
+            SystemEvents.DisplaySettingsChanged -= OnDisplayChanged;
             tray.Visible = false;
             tray.Dispose();
-            SystemEvents.DisplaySettingsChanged -= OnDisplayChanged;
             badge.Dispose();
             titleFont.Dispose();
             labelFont.Dispose();
             anim.Dispose();
-            if (hOn != IntPtr.Zero) Native.DestroyIcon(hOn);
-            if (hOff != IntPtr.Zero) Native.DestroyIcon(hOff);
+            DestroyIcons(hOn, hOff);
             hOn = hOff = IntPtr.Zero;
-            SystemEvents.UserPreferenceChanged -= OnPrefChanged;
             Application.ExitThread(); // also covers sign-out / shutdown
         }
     }

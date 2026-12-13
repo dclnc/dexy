@@ -2,12 +2,25 @@
 using System;
 using System.Drawing;
 using System.IO;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Threading;
+using System.Windows.Forms;
 using Microsoft.Win32;
+
+[assembly: AssemblyProduct("Dexy")]
+[assembly: AssemblyCompany("Dexy")]
+[assembly: AssemblyVersion(Dexy.Product.Version + ".0")]
+[assembly: AssemblyFileVersion(Dexy.Product.Version + ".0")]
 
 namespace Dexy
 {
+    static class Product
+    {
+        // The release version: the workflow checks release tags against it.
+        public const string Version = "1.1.1";
+    }
+
     // Named kernel objects used for single-instance and for commands sent to the running app.
     static class Ipc
     {
@@ -60,14 +73,13 @@ namespace Dexy
     sealed class Palette
     {
         public bool Dark;
-        public Color Bg, Surface, Text, Muted, Track, TrackHover, Accent, AccentHover, KnobOff, Divider, Focus, Danger, Success;
+        public Color Bg, Text, Muted, Track, TrackHover, Accent, AccentHover, KnobOff, Divider;
 
         public static Palette For(bool dark)
         {
             var p = new Palette();
             p.Dark = dark;
             p.Bg = C(dark ? 0x101010 : 0xFAFAFA);
-            p.Surface = C(dark ? 0x212121 : 0xEEEEEE);
             p.Text = C(dark ? 0xFFFFFF : 0x101010);
             p.Muted = C(dark ? 0xADADAD : 0x606060);
             p.Track = C(dark ? 0x393939 : 0xCCCCCC);
@@ -76,7 +88,6 @@ namespace Dexy
             p.AccentHover = C(dark ? 0xDEDEDE : 0x303030);
             p.KnobOff = C(dark ? 0xC5C5C5 : 0x555555);
             p.Divider = C(dark ? 0x303030 : 0xDDDDDD);
-            p.Focus = p.Success = p.Danger = p.Text;
             return p;
         }
 
@@ -96,21 +107,8 @@ namespace Dexy
     {
         const string Key = @"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
 
-        static int Read(string name, int def)
-        {
-            try
-            {
-                using (var k = Registry.CurrentUser.OpenSubKey(Key))
-                {
-                    object v = k == null ? null : k.GetValue(name);
-                    return v is int ? (int)v : def;
-                }
-            }
-            catch { return def; }
-        }
-
-        public static bool AppsDark() { return Read("AppsUseLightTheme", 1) == 0; }
-        public static bool TaskbarDark() { return Read("SystemUsesLightTheme", 0) == 0; }
+        public static bool AppsDark() { return Settings.ReadInt(Key, "AppsUseLightTheme", 1) == 0; }
+        public static bool TaskbarDark() { return Settings.ReadInt(Key, "SystemUsesLightTheme", 0) == 0; }
 
         // Dark/light title bar, and on Windows 11 a caption painted the same colour as the window.
         public static void ApplyTitleBar(IntPtr hwnd, Palette p)
@@ -130,11 +128,14 @@ namespace Dexy
     {
         public const string Key = @"Software\Dexy";
 
-        public static int Get(string name, int def)
+        public static int Get(string name, int def) { return ReadInt(Key, name, def); }
+
+        // A DWORD under HKCU, or def if the key or value is missing or not a DWORD.
+        public static int ReadInt(string key, string name, int def)
         {
             try
             {
-                using (var k = Registry.CurrentUser.OpenSubKey(Key))
+                using (var k = Registry.CurrentUser.OpenSubKey(key))
                 {
                     object v = k == null ? null : k.GetValue(name);
                     return v is int ? (int)v : def;
@@ -161,7 +162,7 @@ namespace Dexy
         const string ApprovedKey = @"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
         public const string Name = "Dexy";
 
-        public static string Command(string exe) { return "\"" + exe + "\" --tray"; }
+        static string Command(string exe) { return "\"" + exe + "\" --tray"; }
 
         public static string Current()
         {
@@ -191,7 +192,7 @@ namespace Dexy
 
         public static void Enable(string exe)
         {
-            using (var k = Registry.CurrentUser.CreateSubKey(RunKey)) k.SetValue(Name, Command(exe));
+            Write(exe);
             ClearApproval();
         }
 
@@ -205,7 +206,11 @@ namespace Dexy
         // Point an existing entry at a new exe without touching its enabled/disabled state.
         public static void Retarget(string exe)
         {
-            if (string.IsNullOrEmpty(Current())) return;
+            if (!string.IsNullOrEmpty(Current())) Write(exe);
+        }
+
+        static void Write(string exe)
+        {
             using (var k = Registry.CurrentUser.CreateSubKey(RunKey)) k.SetValue(Name, Command(exe));
         }
 
@@ -238,6 +243,62 @@ namespace Dexy
                     if (k != null) k.DeleteValue(Name, false);
             }
             catch { }
+        }
+    }
+
+    // The fixed-size, custom-painted window both apps use, scaled for the screen's DPI.
+    abstract class PanelForm : Form
+    {
+        protected readonly float s;
+        protected Palette pal;
+
+        protected PanelForm(string title, int width, int height)
+        {
+            using (var g = Graphics.FromHwnd(IntPtr.Zero)) s = g.DpiX / 96f;
+            Text = title;
+            Icon = Art.LoadAppIcon() ?? Icon;
+            FormBorderStyle = FormBorderStyle.FixedSingle;
+            MaximizeBox = false;
+            MinimizeBox = false;
+            StartPosition = FormStartPosition.CenterScreen;
+            AutoScaleMode = AutoScaleMode.None;
+            ClientSize = new Size(Px(width), Px(height));
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint, true);
+        }
+
+        protected int Px(float v) { return (int)Math.Round(v * s); }
+        protected RectangleF R(float x, float y, float w, float h) { return new RectangleF(x * s, y * s, w * s, h * s); }
+
+        // The first of the named font families that is installed.
+        protected static string PickFont(params string[] names)
+        {
+            foreach (var name in names)
+                using (var f = new Font(name, 10f))
+                    if (f.Name == name) return name;
+            return SystemFonts.MessageBoxFont.Name;
+        }
+
+        protected void SetPalette(Palette p)
+        {
+            pal = p;
+            BackColor = p.Bg;
+            if (IsHandleCreated) ThemeInfo.ApplyTitleBar(Handle, p);
+            Invalidate();
+        }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            if (pal != null) ThemeInfo.ApplyTitleBar(Handle, pal);
+        }
+
+        protected override void OnPaintBackground(PaintEventArgs e) { }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Art.Smooth(e.Graphics);
+            e.Graphics.Clear(pal.Bg);
+            base.OnPaint(e);
         }
     }
 }
