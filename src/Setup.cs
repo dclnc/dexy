@@ -15,11 +15,7 @@ using System.Windows.Forms;
 using Microsoft.Win32;
 
 [assembly: AssemblyTitle("Dexy Setup")]
-[assembly: AssemblyProduct("Dexy")]
 [assembly: AssemblyDescription("Installs or removes Dexy.")]
-[assembly: AssemblyCompany("Dexy")]
-[assembly: AssemblyVersion("1.1.1.0")]
-[assembly: AssemblyFileVersion("1.1.1.0")]
 
 namespace Dexy
 {
@@ -46,8 +42,6 @@ namespace Dexy
 
     static class Installer
     {
-        public const string Version = "1.1.1";
-
         public static void Install()
         {
             StopApp();
@@ -75,7 +69,7 @@ namespace Dexy
             using (var k = Registry.CurrentUser.CreateSubKey(Paths.UninstallKey))
             {
                 k.SetValue("DisplayName", "Dexy");
-                k.SetValue("DisplayVersion", Version);
+                k.SetValue("DisplayVersion", Product.Version);
                 k.SetValue("Publisher", "Dexy");
                 k.SetValue("DisplayIcon", Paths.App + ",0");
                 k.SetValue("InstallLocation", Paths.Dir);
@@ -240,13 +234,11 @@ namespace Dexy
         }
     }
 
-    sealed class SetupForm : Form
+    sealed class SetupForm : PanelForm
     {
         enum St { Ready, Busy, Done, Failed }
 
         readonly bool uninstall;
-        readonly float s;
-        readonly Palette pal;
         readonly Font titleFont, buttonFont, smallFont;
         readonly RectangleF rIcon, rButton;
         St state = St.Ready;
@@ -254,25 +246,12 @@ namespace Dexy
         string error;
         public int ExitCode = 1;
 
-        public SetupForm(bool uninstall)
+        public SetupForm(bool uninstall) : base(uninstall ? "Uninstall Dexy" : "Dexy Setup", 340, 300)
         {
             this.uninstall = uninstall;
-            using (var g = Graphics.FromHwnd(IntPtr.Zero)) s = g.DpiX / 96f;
-            pal = Palette.For(true);
+            SetPalette(Palette.For(true));
 
-            Text = uninstall ? "Uninstall Dexy" : "Dexy Setup";
-            Icon = Art.LoadAppIcon() ?? Icon;
-            FormBorderStyle = FormBorderStyle.FixedSingle;
-            MaximizeBox = false;
-            MinimizeBox = false;
-            StartPosition = FormStartPosition.CenterScreen;
-            AutoScaleMode = AutoScaleMode.None;
-            BackColor = pal.Bg;
-            ClientSize = new Size(Px(340), Px(300));
-            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint, true);
-
-            string family = "Segoe UI";
-            using (var f = new Font("Segoe UI Variable Display", 10f)) if (f.Name == "Segoe UI Variable Display") family = f.Name;
+            string family = PickFont("Segoe UI Variable Display", "Segoe UI");
             titleFont = new Font(family, 24f * s, FontStyle.Bold, GraphicsUnit.Pixel);
             buttonFont = new Font(family, 14f * s, FontStyle.Bold, GraphicsUnit.Pixel);
             smallFont = new Font(family, 12f * s, FontStyle.Regular, GraphicsUnit.Pixel);
@@ -280,9 +259,6 @@ namespace Dexy
             rIcon = R(130, 40, 80, 80);
             rButton = R(90, 212, 160, 44);
         }
-
-        int Px(float v) { return (int)Math.Round(v * s); }
-        RectangleF R(float x, float y, float w, float h) { return new RectangleF(x * s, y * s, w * s, h * s); }
 
         string ButtonText
         {
@@ -298,20 +274,10 @@ namespace Dexy
             }
         }
 
-        protected override void OnHandleCreated(EventArgs e)
-        {
-            base.OnHandleCreated(e);
-            ThemeInfo.ApplyTitleBar(Handle, pal);
-        }
-
-        protected override void OnPaintBackground(PaintEventArgs e) { }
-
         protected override void OnPaint(PaintEventArgs e)
         {
+            base.OnPaint(e);
             Graphics g = e.Graphics;
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-            g.Clear(pal.Bg);
 
             GraphicsState gs = g.Save();
             g.TranslateTransform(rIcon.X, rIcon.Y);
@@ -323,7 +289,7 @@ namespace Dexy
                 float d = 30 * s;
                 var b = new RectangleF(rIcon.Right - d * 0.7f, rIcon.Bottom - d * 0.7f, d, d);
                 using (var br = new SolidBrush(pal.Bg)) g.FillEllipse(br, RectangleF.Inflate(b, 3 * s, 3 * s));
-                using (var br = new SolidBrush(pal.Success)) g.FillEllipse(br, b);
+                using (var br = new SolidBrush(pal.Text)) g.FillEllipse(br, b);
                 using (var pen = new Pen(pal.Bg, 2.6f * s))
                 {
                     pen.StartCap = pen.EndCap = LineCap.Round;
@@ -340,9 +306,9 @@ namespace Dexy
             const TextFormatFlags center = TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter |
                                            TextFormatFlags.SingleLine | TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis;
             TextRenderer.DrawText(g, "Dexy", titleFont, new Rectangle(0, Px(134), ClientSize.Width, Px(34)), pal.Text, pal.Bg, center);
-            string sub = state == St.Failed ? error : "v" + Installer.Version;
+            string sub = state == St.Failed ? error : "v" + Product.Version;
             TextRenderer.DrawText(g, sub, smallFont, new Rectangle(Px(16), Px(170), ClientSize.Width - Px(32), Px(22)),
-                state == St.Failed ? pal.Danger : pal.Muted, pal.Bg, center);
+                state == St.Failed ? pal.Text : pal.Muted, pal.Bg, center);
 
             Color bc = state == St.Busy ? pal.Track : (hot ? pal.AccentHover : pal.Accent);
             RectangleF br2 = rButton;

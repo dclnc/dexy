@@ -11,11 +11,10 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: Version to release, without the v (must match Installer.Version in src/Setup.cs)
+        description: Version to release, without the v (must match Product.Version in src/Shared.cs)
         required: true
-        default: 1.1.1
       skip_tests:
-        description: Publish even if tests\test.ps1 is skipped
+        description: Skip tests\test.ps1 and publish anyway
         type: boolean
         default: false
   push:
@@ -37,8 +36,8 @@ jobs:
         shell: pwsh
         run: |
           $v = if ('${{ github.event_name }}' -eq 'push') { '${{ github.ref_name }}'.TrimStart('v') } else { '${{ inputs.version }}'.TrimStart('v') }
-          $src = Select-String -Path src\Setup.cs -Pattern 'const string Version = "([^"]+)"' | ForEach-Object { $_.Matches[0].Groups[1].Value }
-          if ($v -ne $src) { throw "Release version $v does not match Installer.Version $src in src\Setup.cs" }
+          $src = Select-String -Path src\Shared.cs -Pattern 'const string Version = "([^"]+)"' | ForEach-Object { $_.Matches[0].Groups[1].Value }
+          if ($v -ne $src) { throw "Release version $v does not match Product.Version $src in src\Shared.cs" }
           "version=$v" >> $env:GITHUB_OUTPUT
 
       - name: Build
@@ -60,7 +59,7 @@ jobs:
           $h1 = (Get-FileHash dist\DexySetup.exe -Algorithm SHA256).Hash.ToLower()
           $h2 = (Get-FileHash dist\Dexy.exe -Algorithm SHA256).Hash.ToLower()
           @"
-          Dexy $($env:VERSION) keeps your PC and screen awake. The awake dot now sits clear of the Windows taskbar in the bottom-left corner of your desktop.
+          Dexy $($env:VERSION) keeps your PC and screen awake.
 
           ### Install
           Download **DexySetup.exe** and run it. It installs for the current user only (no admin prompt) into ``%LOCALAPPDATA%\Programs\Dexy`` and adds a Start menu entry. Uninstall from Settings → Apps → Dexy.
