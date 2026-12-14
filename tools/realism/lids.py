@@ -12,8 +12,9 @@ out.mkdir(parents=True, exist_ok=True)
 bpy.ops.wm.read_factory_settings(use_empty=True)
 scene = bpy.context.scene
 scene.render.engine = 'CYCLES'
-scene.cycles.samples = 32
-scene.cycles.use_denoising = True
+scene.cycles.samples = 256
+# The denoiser erased pores and fine skin grain at this resolution.
+scene.cycles.use_denoising = False
 scene.cycles.max_bounces = 2
 scene.render.use_persistent_data = True
 scene.render.resolution_x = scene.render.resolution_y = 320
@@ -53,16 +54,66 @@ def material(name, roughness, color=None):
         attr.layer_name = 'Tint'
         links.new(attr.outputs[0], bs.inputs['Base Color'])
     if name == 'Skin':
-        noise = nodes.new('ShaderNodeTexNoise')
-        noise.inputs['Scale'].default_value = 115
-        noise.inputs['Detail'].default_value = 5
-        bump = nodes.new('ShaderNodeBump')
-        bump.inputs['Strength'].default_value = .38
-        bump.inputs['Distance'].default_value = .018
-        links.new(noise.outputs[0], bump.inputs['Height'])
+        # Texture in lid UVs (world-scaled), so detail is isotropic and sticks to the
+        # skin as the lid opens instead of swimming through bounding-box coordinates.
+        uv = nodes.new('ShaderNodeTexCoord').outputs['UV']
+        def node(kind, **values):
+            n = nodes.new(kind)
+            for key, v in values.items():
+                n.inputs[key].default_value = v
+            return n
+        def math(op, *args):
+            n = nodes.new('ShaderNodeMath')
+            n.operation = op
+            for socket, v in zip(n.inputs, args):
+                if isinstance(v, (int, float)): socket.default_value = v
+                else: links.new(v, socket)
+            return n.outputs[0]
+        def texture(scale, detail, stretch=(1,1,1)):
+            mapping = node('ShaderNodeMapping')
+            mapping.inputs['Scale'].default_value = stretch
+            links.new(uv, mapping.inputs['Vector'])
+            n = node('ShaderNodeTexNoise', Scale=scale, Detail=detail)
+            links.new(mapping.outputs[0], n.inputs['Vector'])
+            return n.outputs['Fac']
+        # Soft mottling and patches of redness over the painted vertex tint.
+        mottle = texture(7, 3)
+        flush = texture(3.2, 2, (1, 1.6, 1))
+        light = nodes.new('ShaderNodeMix')
+        light.data_type, light.blend_type = 'RGBA', 'MULTIPLY'
+        light.inputs[0].default_value = 1
+        links.new(attr.outputs[0], light.inputs[6])
+        gain = node('ShaderNodeCombineColor')
+        # Broad mottling plus fine colour grain a few pixels across.
+        level = math('MULTIPLY_ADD', mottle, .24, math('MULTIPLY_ADD', texture(45, 3), .22, .78))
+        for i in range(3): links.new(level, gain.inputs[i])
+        links.new(gain.outputs[0], light.inputs[7])
+        patches = node('ShaderNodeMapRange', **{'From Min': .45, 'From Max': .7})
+        links.new(flush, patches.inputs['Value'])
+        red = nodes.new('ShaderNodeMix')
+        red.data_type, red.blend_type = 'RGBA', 'MULTIPLY'
+        links.new(math('MULTIPLY', patches.outputs[0], .35), red.inputs[0])
+        links.new(light.outputs[2], red.inputs[6])
+        red.inputs[7].default_value = (1, .84, .82, 1)
+        links.new(red.outputs[2], bs.inputs['Base Color'])
+        # Pores, faint creases running along the lid and fine grain, sized to survive
+        # the 320 px render (a pixel is about .008 units).
+        pores = node('ShaderNodeTexVoronoi', Scale=65)
+        pores.feature = 'SMOOTH_F1'
+        links.new(uv, pores.inputs['Vector'])
+        creases = texture(16, 4, (1, 8, 1))
+        grain = texture(80, 3)
+        height = math('ADD', math('MULTIPLY', pores.outputs['Distance'], .6),
+                      math('ADD', math('MULTIPLY', creases, .7), math('MULTIPLY', grain, .4)))
+        bump = node('ShaderNodeBump', Strength=.42, Distance=.01)
+        links.new(height, bump.inputs['Height'])
         links.new(bump.outputs[0], bs.inputs['Normal'])
-        bs.inputs['Subsurface Weight'].default_value = .22
-        bs.inputs['Subsurface Scale'].default_value = .055
+        # Patchy sheen: some areas oilier, others drier.
+        links.new(math('MULTIPLY_ADD', texture(18, 2), .16, roughness - .08), bs.inputs['Roughness'])
+        bs.inputs['Specular IOR Level'].default_value = .42
+        bs.inputs['Subsurface Weight'].default_value = .24
+        bs.inputs['Subsurface Scale'].default_value = .06
+        bs.inputs['Subsurface Radius'].default_value = (1, .35, .2)
     return mat
 
 skin = material('Skin', .49)
@@ -86,6 +137,13 @@ def grid(name, rows, cols, sample, mat, reverse=False):
     mesh.update()
     attr = mesh.color_attributes.new(name='Tint', type='FLOAT_COLOR', domain='POINT')
     attr.data.foreach_set('color', colors)
+    # UVs in world units (2.84 wide, 1.65 deep) so skin detail is not stretched.
+    uv = mesh.uv_layers.new(name='UV')
+    coords = []
+    for loop in mesh.loops:
+        k = loop.vertex_index
+        coords.extend(((k % (cols+1))/cols*2.84, (k // (cols+1))/rows*1.65))
+    uv.data.foreach_set('uv', coords)
     mesh.materials.append(mat)
     for f in mesh.polygons:
         f.use_smooth = True
@@ -153,8 +211,11 @@ def lids(openness,twitch):
             x=(u-.5)*2.84
             arch=max(0,1-(x/1.19)**2)
             fold=t-(.221-.092*openness)*(.65+.35*arch)
-            base=(.49,.23,.15)
-            shade=.934+.056*sin(8*x+3*t)+.045*sin(23*x-4*t)*cos(21*t)+.085*rng.uniform(-1,1)+.032*sin(53*x+13*t)+.035*sin(18*x-17*t)*cos(54*t+x*2)
+            base=(.5,.25,.175)
+            # Per-vertex random jitter smeared into streaks across the stretched grid; the
+            # material now adds mottling. The draw is kept so lash placement is unchanged.
+            rng.uniform(-1,1)
+            shade=.94+.056*sin(8*x+3*t)
             if side==1:
                 shade-=arch*(.38*exp(-(fold/.026)**2)+.19*exp(-((fold-.04)/.11)**2))
             else:
@@ -163,7 +224,7 @@ def lids(openness,twitch):
             fine=.52*t+.035*sin(3*x)+.005*cos(17*x)
             if side<0:
                 shade-=arch*(.09*exp(-((fine-.108)/.006)**2)+.055*exp(-((fine-.147)/.004)**2))
-            tint=.07*sin(14*x+7*t)*cos(8*x-34*t)+.04*cos(31*x-11*t)
+            tint=.05*sin(5*x+3*t)
             base=(base[0]*shade,base[1]*shade*(1+tint),base[2]*shade*(1+.65*tint))
             color=mix(base,(.345,.099,.077),exp(-(t/.035)**2))
             return point(x,t),color
