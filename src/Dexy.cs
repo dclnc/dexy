@@ -85,6 +85,9 @@ namespace Dexy
     sealed class AwakeBadge : Form
     {
         readonly float scale;
+        readonly System.Windows.Forms.Timer animation = new System.Windows.Forms.Timer { Interval = 50 };
+        readonly Stopwatch clock = new Stopwatch();
+        readonly Bitmap[] frames = new Bitmap[120];
 
         public AwakeBadge(float scale)
         {
@@ -96,6 +99,17 @@ namespace Dexy
             TopMost = true;
             AutoScaleMode = AutoScaleMode.None;
             ClientSize = new Size(Px(32), Px(32));
+            animation.Tick += delegate { PaintDot(); };
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                animation.Dispose();
+                foreach (var frame in frames) if (frame != null) frame.Dispose();
+            }
+            base.Dispose(disposing);
         }
 
         int Px(int n) { return (int)Math.Round(n * scale); }
@@ -115,31 +129,49 @@ namespace Dexy
 
         public void UpdateVisibility(bool show)
         {
-            if (!show) { Hide(); return; }
+            if (!show)
+            {
+                animation.Stop();
+                clock.Stop();
+                Hide();
+                return;
+            }
             // The taskbar can rise above even a topmost window.
             Rectangle area = Screen.PrimaryScreen.WorkingArea;
-            Location = new Point(area.Left + Px(2), area.Bottom - Height - Px(2));
+            Location = new Point(area.Left + (area.Width - Width) / 2, area.Top + Px(2));
             if (!Visible) Show();
+            clock.Start();
             PaintDot();
+            animation.Start();
+        }
+
+        // Each RGB channel peaks a third of a cycle after the previous one.
+        static int Channel(double hue)
+        {
+            return (int)Math.Round(255 * Math.Max(0, Math.Min(1, 2 - Math.Abs(hue))));
         }
 
         // Per-pixel alpha lets the glow fade into whatever is behind the dot.
-        Bitmap RenderDot()
+        Bitmap RenderDot(double phase)
         {
+            double hue = 6 * phase;
+            int red = Channel(Math.Min(hue, 6 - hue)), green = Channel(hue - 2), blue = Channel(hue - 4);
+            double pulse = 0.5 + 0.5 * Math.Cos(6 * Math.PI * phase);
             var bitmap = new Bitmap(Width, Height, PixelFormat.Format32bppPArgb);
             for (int y = 0; y < Height; y++)
             for (int x = 0; x < Width; x++)
             {
                 double dx = x + 0.5 - Width / 2.0, dy = y + 0.5 - Height / 2.0;
                 double r = Math.Sqrt(dx * dx + dy * dy) / scale;
-                double glow = 0.8 * Math.Exp(-r * r / 42);
-                // A thin shadow keeps the white core visible on light backgrounds.
+                double glow = (0.25 + 0.55 * pulse) * Math.Exp(-r * r / 42);
+                // A thin shadow keeps the core visible on light backgrounds.
                 double rim = 0.6 * Math.Exp(-Math.Pow((r - 5) / 0.95, 2));
                 double core = Math.Max(0, Math.Min(1, (4 - r) * scale + 0.5));
-                double white = core + (1 - core) * (1 - rim) * glow;
-                double alpha = white + (1 - core) * rim;
-                int value = (int)Math.Round(255 * white / alpha);
-                bitmap.SetPixel(x, y, Color.FromArgb((int)Math.Round(255 * alpha), value, value, value));
+                double light = core + (1 - core) * (1 - rim) * glow;
+                double alpha = light + (1 - core) * rim;
+                double brightness = (0.65 + 0.35 * pulse) * light / alpha;
+                bitmap.SetPixel(x, y, Color.FromArgb((int)Math.Round(255 * alpha),
+                    (int)(red * brightness), (int)(green * brightness), (int)(blue * brightness)));
             }
             return bitmap;
         }
@@ -154,27 +186,32 @@ namespace Dexy
 
         void PaintDot()
         {
-            using (var dot = RenderDot())
+            // Cache the small bitmaps after the first cycle and skip missed ticks.
+            int index = (int)(clock.ElapsedMilliseconds / animation.Interval % frames.Length);
+            if (frames[index] == null) frames[index] = RenderDot((double)index / frames.Length);
+            DrawFrame(frames[index]);
+        }
+
+        void DrawFrame(Bitmap dot)
+        {
+            IntPtr image = dot.GetHbitmap(Color.FromArgb(0));
+            IntPtr dc = CreateCompatibleDC(IntPtr.Zero);
+            IntPtr old = SelectObject(dc, image);
+            try
             {
-                IntPtr image = dot.GetHbitmap(Color.FromArgb(0));
-                IntPtr dc = CreateCompatibleDC(IntPtr.Zero);
-                IntPtr old = SelectObject(dc, image);
-                try
-                {
-                    Size size = dot.Size;
-                    Point origin = Point.Empty;
-                    int blend = 0x01FF0000; // AC_SRC_OVER, full opacity, AC_SRC_ALPHA
-                    if (!UpdateLayeredWindow(Handle, IntPtr.Zero, IntPtr.Zero, ref size, dc,
-                        ref origin, 0, ref blend, 2))
-                        throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
-                }
-                finally
-                {
-                    SelectObject(dc, old);
-                    DeleteDC(dc);
-                    DeleteObject(image);
-                }
+                Size size = dot.Size;
+                Point origin = Point.Empty;
+                int blend = 0x01FF0000; // AC_SRC_OVER, full opacity, AC_SRC_ALPHA
+                if (!UpdateLayeredWindow(Handle, IntPtr.Zero, IntPtr.Zero, ref size, dc,
+                    ref origin, 0, ref blend, 2))
+                    throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
             }
+            finally
+            {
+                SelectObject(dc, old);
+                DeleteDC(dc);
+                DeleteObject(image);
+                }
         }
     }
 

@@ -50,7 +50,8 @@ public static bool InsideWorkArea() {
     Rect dot, area;
     return GetWindowRect(FindWindow(null, "Dexy - Awake"), out dot)
         && SystemParametersInfo(0x30, 0, out area, 0) // SPI_GETWORKAREA
-        && dot.Left >= area.Left && dot.Top >= area.Top
+        && Math.Abs(dot.Left + dot.Right - area.Left - area.Right) <= 2
+        && dot.Top >= area.Top && dot.Top - area.Top <= (dot.Bottom - dot.Top) / 4
         && dot.Right <= area.Right && dot.Bottom <= area.Bottom;
 }
 public static int VisibleStyles() {
@@ -100,7 +101,7 @@ Check 'on: state saved' ((Get-ItemProperty $settingsKey).Awake -eq 1)
 # Topmost, transparent, tool window, layered and no activation.
 $badgeStyles = 0x080800A8
 Check 'on: visible click-through badge' (WaitFor { ([DexyTest.Badge]::VisibleStyles() -band $badgeStyles) -eq $badgeStyles })
-Check 'on: dot clears the taskbar' ([DexyTest.Badge]::InsideWorkArea())
+Check 'on: dot is top centre and clears the taskbar' ([DexyTest.Badge]::InsideWorkArea())
 
 & $app --off
 Check 'off: request released' (WaitFor { (Get-AwakeFlags) -eq $baseline } 3000)
