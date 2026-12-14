@@ -19,8 +19,9 @@ Compile (@('/target:exe', "/out:$obj\IconGen.exe", '/r:System.Drawing.dll', "$sr
 & "$obj\IconGen.exe" "$obj\dexy.ico" "$obj\dexy.png"
 if ($LASTEXITCODE -ne 0) { throw 'IconGen failed' }
 
-Compile (@('/target:winexe', "/out:$obj\Dexy.exe", "/win32icon:$obj\dexy.ico", "/win32manifest:$src\app.manifest",
-           "/resource:$obj\dexy.ico,Dexy.ico") + $refs + @("$src\Dexy.cs") + $common)
+Compile (@('/target:winexe', '/unsafe', "/out:$obj\Dexy.exe", "/win32icon:$obj\dexy.ico", "/win32manifest:$src\app.manifest",
+           "/resource:$obj\dexy.ico,Dexy.ico", "/resource:$src\EyeLayers.bin,Layers.bin", "/resource:$src\Eye.cso,Eye.cso") +
+           $refs + @("$src\Dexy.cs", "$src\LivingEye.cs", "$src\EyeDevice.cs") + $common)
 
 Compile (@('/target:winexe', "/out:$dist\DexySetup.exe", "/win32icon:$obj\dexy.ico", "/win32manifest:$src\app.manifest",
            "/resource:$obj\dexy.ico,Dexy.ico", "/resource:$obj\Dexy.exe,Dexy.exe") + $refs + @("$src\Setup.cs") + $common)

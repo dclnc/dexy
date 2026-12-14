@@ -87,7 +87,8 @@ namespace Dexy
         readonly float scale;
         readonly System.Windows.Forms.Timer animation = new System.Windows.Forms.Timer { Interval = 50 };
         readonly Stopwatch clock = new Stopwatch();
-        readonly Bitmap[] frames = new Bitmap[120];
+        const int FrameCount = 120;
+        IntPtr dc, image, old;
 
         public AwakeBadge(float scale)
         {
@@ -107,7 +108,13 @@ namespace Dexy
             if (disposing)
             {
                 animation.Dispose();
-                foreach (var frame in frames) if (frame != null) frame.Dispose();
+                if (dc != IntPtr.Zero)
+                {
+                    SelectObject(dc, old);
+                    DeleteDC(dc);
+                    DeleteObject(image);
+                    dc = IntPtr.Zero;
+                }
             }
             base.Dispose(disposing);
         }
@@ -151,29 +158,51 @@ namespace Dexy
             return (int)Math.Round(255 * Math.Max(0, Math.Min(1, 2 - Math.Abs(hue))));
         }
 
-        // Per-pixel alpha lets the glow fade into whatever is behind the dot.
-        Bitmap RenderDot(double phase)
+        // Store the same 120 frames in a strip so each tick only changes the source offset.
+        void BuildFrames()
         {
-            double hue = 6 * phase;
-            int red = Channel(Math.Min(hue, 6 - hue)), green = Channel(hue - 2), blue = Channel(hue - 4);
-            double pulse = 0.5 + 0.5 * Math.Cos(6 * Math.PI * phase);
-            var bitmap = new Bitmap(Width, Height, PixelFormat.Format32bppPArgb);
-            for (int y = 0; y < Height; y++)
-            for (int x = 0; x < Width; x++)
+            int w = Width, h = Height;
+            int[] pixels = new int[w * h * FrameCount];
+            var colors = new Color[FrameCount];
+            var pulses = new double[FrameCount];
+            for (int i = 0; i < FrameCount; i++)
             {
-                double dx = x + 0.5 - Width / 2.0, dy = y + 0.5 - Height / 2.0;
+                double phase = (double)i / FrameCount;
+                double hue = 6 * phase;
+                colors[i] = Color.FromArgb(Channel(Math.Min(hue, 6 - hue)), Channel(hue - 2), Channel(hue - 4));
+                pulses[i] = 0.5 + 0.5 * Math.Cos(6 * Math.PI * phase);
+            }
+
+            for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++)
+            {
+                double dx = x + 0.5 - w / 2.0, dy = y + 0.5 - h / 2.0;
                 double r = Math.Sqrt(dx * dx + dy * dy) / scale;
-                double glow = (0.25 + 0.55 * pulse) * Math.Exp(-r * r / 42);
-                // A thin shadow keeps the core visible on light backgrounds.
+                double falloff = Math.Exp(-r * r / 42);
                 double rim = 0.6 * Math.Exp(-Math.Pow((r - 5) / 0.95, 2));
                 double core = Math.Max(0, Math.Min(1, (4 - r) * scale + 0.5));
-                double light = core + (1 - core) * (1 - rim) * glow;
-                double alpha = light + (1 - core) * rim;
-                double brightness = (0.65 + 0.35 * pulse) * light / alpha;
-                bitmap.SetPixel(x, y, Color.FromArgb((int)Math.Round(255 * alpha),
-                    (int)(red * brightness), (int)(green * brightness), (int)(blue * brightness)));
+                for (int i = 0; i < FrameCount; i++)
+                {
+                    double pulse = pulses[i];
+                    double glow = (0.25 + 0.55 * pulse) * falloff;
+                    double light = core + (1 - core) * (1 - rim) * glow;
+                    double alpha = light + (1 - core) * rim;
+                    double brightness = (0.65 + 0.35 * pulse) * light / alpha;
+                    Color color = colors[i];
+                    pixels[(i * h + y) * w + x] = Color.FromArgb((int)Math.Round(255 * alpha),
+                        (int)(color.R * brightness), (int)(color.G * brightness), (int)(color.B * brightness)).ToArgb();
+                }
             }
-            return bitmap;
+
+            using (var strip = new Bitmap(w, h * FrameCount, PixelFormat.Format32bppPArgb))
+            {
+                var data = strip.LockBits(new Rectangle(Point.Empty, strip.Size), ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
+                try { Marshal.Copy(pixels, 0, data.Scan0, pixels.Length); }
+                finally { strip.UnlockBits(data); }
+                image = strip.GetHbitmap(Color.FromArgb(0));
+            }
+            dc = CreateCompatibleDC(IntPtr.Zero);
+            old = SelectObject(dc, image);
         }
 
         [DllImport("gdi32.dll")] static extern IntPtr CreateCompatibleDC(IntPtr dc);
@@ -186,50 +215,35 @@ namespace Dexy
 
         void PaintDot()
         {
-            // Cache the small bitmaps after the first cycle and skip missed ticks.
-            int index = (int)(clock.ElapsedMilliseconds / animation.Interval % frames.Length);
-            if (frames[index] == null) frames[index] = RenderDot((double)index / frames.Length);
-            DrawFrame(frames[index]);
-        }
-
-        void DrawFrame(Bitmap dot)
-        {
-            IntPtr image = dot.GetHbitmap(Color.FromArgb(0));
-            IntPtr dc = CreateCompatibleDC(IntPtr.Zero);
-            IntPtr old = SelectObject(dc, image);
-            try
-            {
-                Size size = dot.Size;
-                Point origin = Point.Empty;
-                int blend = 0x01FF0000; // AC_SRC_OVER, full opacity, AC_SRC_ALPHA
-                if (!UpdateLayeredWindow(Handle, IntPtr.Zero, IntPtr.Zero, ref size, dc,
-                    ref origin, 0, ref blend, 2))
-                    throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
-            }
-            finally
-            {
-                SelectObject(dc, old);
-                DeleteDC(dc);
-                DeleteObject(image);
-                }
+            if (dc == IntPtr.Zero) BuildFrames();
+            int index = (int)(clock.ElapsedMilliseconds / animation.Interval % FrameCount);
+            Size size = Size;
+            Point origin = new Point(0, index * size.Height);
+            int blend = 0x01FF0000; // AC_SRC_OVER, full opacity, AC_SRC_ALPHA
+            if (!UpdateLayeredWindow(Handle, IntPtr.Zero, IntPtr.Zero, ref size,
+                dc, ref origin, 0, ref blend, 2))
+                throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
         }
     }
 
     sealed class MainForm : PanelForm
     {
-        // Rows in screen and Tab order; each has a switch.
-        const int IdMain = 0, IdBadge = 1, IdStart = 2, Rows = 3;
+        // Switches animate independently. The disclosure has no on/off state.
+        const int IdMain = 0, IdBadge = 1, IdStart = 2, IdPrefs = 3, SwitchCount = 3;
+        const int CompactHeight = 186, ExpandedHeight = 278;
+        static readonly int[] TabOrder = { IdMain, IdPrefs, IdBadge, IdStart };
         static readonly string[] ThemeNames = { "Auto", "Light", "Dark" };
 
         readonly Font labelFont, titleFont;
         readonly AwakeBadge badge;
+        LivingEye eye;
         readonly MenuItem miAwake, miTheme;
         readonly System.Windows.Forms.Timer anim = new System.Windows.Forms.Timer();
         readonly NotifyIcon tray = new NotifyIcon();
         readonly List<EventWaitHandle> events = new List<EventWaitHandle>();
-        readonly RectangleF rEye;
+        bool expanded, switching;
         readonly RectangleF[] rows, switches;
-        readonly float[] shown = new float[Rows]; // each switch's animated position, 0 off to 1 on
+        readonly float[] shown = new float[SwitchCount]; // each switch's animated position, 0 off to 1 on
 
         int themeMode; // 0 auto, 1 light, 2 dark
         bool awake, showBadge, startup, quitting, showFocus;
@@ -239,15 +253,15 @@ namespace Dexy
 
         public bool Awake { get { return awake; } }
 
-        public MainForm() : base("Dexy", 296, 162)
+        public MainForm() : base("Dexy", 332, CompactHeight)
         {
             labelFont = new Font(PickFont("Segoe UI Variable Text", "Segoe UI"), 13f * s, FontStyle.Regular, GraphicsUnit.Pixel);
-            titleFont = new Font(labelFont.FontFamily, 21f * s, FontStyle.Bold, GraphicsUnit.Pixel);
-            rEye = R(21, 22, 40, 24);
-            rows = new[] { R(8, 0, 280, 70), R(8, 77, 280, 38), R(8, 115, 280, 38) };
-            switches = new[] { R(216, 18, 60, 34), R(240, 86, 36, 20), R(240, 124, 36, 20) };
+            titleFont = new Font(labelFont.FontFamily, 33f * s, FontStyle.Bold, GraphicsUnit.Pixel);
+            rows = new[] { R(12, 8, 308, 128), R(12, 190, 308, 40), R(12, 230, 308, 40), R(184, 143, 136, 36) };
+            switches = new[] { rows[IdMain], R(272, 200, 36, 20), R(272, 240, 36, 20) };
 
             badge = new AwakeBadge(s);
+            VisibleChanged += delegate { UpdateEyeVisibility(); };
             showBadge = Settings.Get("Badge", 1) == 1;
             themeMode = Math.Max(0, Math.Min(2, Settings.Get("Theme", 2)));
             awake = Settings.Get("Awake", 0) == 1;
@@ -256,7 +270,7 @@ namespace Dexy
             SnapSwitches();
 
             anim.Interval = 10;
-            anim.Tick += OnAnim;
+            anim.Tick += delegate { AdvanceSwitches(); };
 
             var menu = new ContextMenu();
             miAwake = new MenuItem("Awake", delegate { SetAwake(!awake); });
@@ -313,6 +327,7 @@ namespace Dexy
         {
             if (!Visible)
             {
+                SetShowFocus(false);
                 SnapSwitches();
                 Show();
             }
@@ -322,6 +337,7 @@ namespace Dexy
 
         public void SetAwake(bool on)
         {
+            if (awake != on && eye != null) eye.Reset(MotionEnabled, on);
             awake = on;
             Power.Apply(on);
             UpdateBadge();
@@ -356,7 +372,18 @@ namespace Dexy
 
         void Press(int id)
         {
-            if (id == IdMain) SetAwake(!awake);
+            if (id == IdPrefs)
+            {
+                expanded = !expanded;
+                ClientSize = new Size(ClientSize.Width, Px(expanded ? ExpandedHeight : CompactHeight));
+                if (expanded)
+                {
+                    Rectangle area = Screen.FromControl(this).WorkingArea;
+                    if (Bottom > area.Bottom) Top = Math.Max(area.Top, area.Bottom - Height);
+                }
+                Invalidate();
+            }
+            else if (id == IdMain) SetAwake(!awake);
             else if (id == IdStart) SetStartup(!startup);
             else if (id == IdBadge)
             {
@@ -383,7 +410,11 @@ namespace Dexy
         {
             bool dark = themeMode == 2 || (themeMode == 0 && ThemeInfo.AppsDark());
             foreach (MenuItem item in miTheme.MenuItems) item.Checked = item.Index == themeMode;
-            SetPalette(Palette.For(dark));
+            var colors = Palette.For(dark);
+            if (dark) colors.Bg = Color.FromArgb(23, 25, 27);
+            colors.Accent = dark ? Color.FromArgb(103, 222, 196) : Color.FromArgb(0, 112, 97);
+
+            SetPalette(colors);
             Native.SetMenuTheme(dark);
             BuildTrayIcons();
         }
@@ -425,31 +456,74 @@ namespace Dexy
 
         // ---- animation ----
 
+        bool MotionEnabled { get { return Visible && SystemInformation.IsMenuAnimationEnabled; } }
+
+        void UpdateEyeVisibility()
+        {
+            anim.Stop();
+            SnapSwitches();
+            ReleaseEye();
+            if (!Visible || quitting) return;
+            try
+            {
+                eye = new LivingEye(this, s, OnEyeFrame,
+                    () => PointToScreen(new Point(Px(256), Px(72))));
+                eye.Reset(MotionEnabled, awake);
+            }
+            catch (ExternalException ex) { UseBasicEye(ex); }
+            catch (DllNotFoundException ex) { UseBasicEye(ex); }
+        }
+
+        void ReleaseEye()
+        {
+            if (eye == null) return;
+            eye.Dispose();
+            eye = null;
+        }
+
+        void UseBasicEye(Exception ex)
+        {
+            Debug.WriteLine(ex);
+            ReleaseEye();
+            if (switching) anim.Start();
+        }
+
+        void OnEyeFrame()
+        {
+            if (switching) AdvanceSwitches();
+            else Invalidate(Rectangle.Ceiling(rows[IdMain]));
+        }
+
         void SnapSwitches()
         {
-            for (int i = 0; i < Rows; i++) shown[i] = IsOn(i) ? 1 : 0;
+            switching = false;
+            for (int i = 0; i < SwitchCount; i++) shown[i] = IsOn(i) ? 1 : 0;
         }
 
         void Animate()
         {
             if (!Visible) { SnapSwitches(); return; }
             lastTick = Stopwatch.GetTimestamp();
-            anim.Start();
+            switching = true;
+            // The eye and switches share the compositor clock when available.
+            if (eye != null && eye.Animating) eye.Wake();
+            else anim.Start();
         }
 
-        void OnAnim(object sender, EventArgs e)
+        void AdvanceSwitches()
         {
             long now = Stopwatch.GetTimestamp();
-            float step = (now - lastTick) / (float)Stopwatch.Frequency / 0.2f;
+            float elapsed = (now - lastTick) / (float)Stopwatch.Frequency;
             lastTick = now;
             bool done = true;
-            for (int i = 0; i < Rows; i++)
+            for (int i = 0; i < SwitchCount; i++)
             {
+                float step = elapsed / (i == IdMain ? 0.32f : 0.2f);
                 float target = IsOn(i) ? 1 : 0;
                 shown[i] = shown[i] < target ? Math.Min(target, shown[i] + step) : Math.Max(target, shown[i] - step);
                 done &= shown[i] == target;
             }
-            if (done) anim.Stop();
+            if (done) { switching = false; anim.Stop(); }
             Invalidate();
         }
 
@@ -462,68 +536,127 @@ namespace Dexy
             base.OnPaint(e);
             Graphics g = e.Graphics;
 
-            float m = Ease(shown[IdMain]);
-            Art.DrawEye(g, rEye, m, Palette.Lerp(pal.Muted, pal.Text, m), pal.Text, pal.Bg, 2.3f * s);
-            DrawLabel(g, awake ? "Awake" : "Idle", titleFont, 76, 10, 128, 29, pal.Text);
-            DrawLabel(g, awake ? "Sleep prevented" : "Sleep allowed", labelFont, 77, 38, 132, 20, pal.Muted);
-
-            using (var pen = new Pen(pal.Divider, Math.Max(1f, s)))
-                g.DrawLine(pen, 18 * s, 70 * s, 278 * s, 70 * s);
-
-            using (var pen = new Pen(pal.Muted, 1.4f * s))
-            {
-                // Monitor and window glyphs.
-                using (var path = Art.RoundRect(R(21, 89, 16, 11), 2 * s)) g.DrawPath(pen, path);
-                g.DrawLine(pen, 29 * s, 100 * s, 29 * s, 103 * s);
-                g.DrawLine(pen, 25 * s, 103 * s, 33 * s, 103 * s);
-                for (int i = 0; i < 4; i++)
-                    g.DrawRectangle(pen, (22 + 8 * (i % 2)) * s, (127 + 8 * (i / 2)) * s, 5.5f * s, 5.5f * s);
-            }
-            DrawLabel(g, "Show awake dot", labelFont, 51, 77, 180, 38, pal.Text);
-            DrawLabel(g, "Start with Windows", labelFont, 51, 115, 180, 38, pal.Text);
-
-            for (int i = 0; i < Rows; i++)
-                DrawSwitch(g, switches[i], Ease(shown[i]), hover == i, (i == IdMain ? 4 : 3) * s);
+            DrawMainSwitch(g);
+            DrawFooter(g);
+            if (expanded) DrawPreferences(g);
 
             if (showFocus && focus >= 0 && ContainsFocus)
             {
-                RectangleF fr = switches[focus];
-                fr.Inflate(4 * s, 4 * s);
+                RectangleF fr = rows[focus];
+                if (focus == IdMain) fr.Inflate(4 * s, 4 * s);
                 using (var pen = new Pen(pal.Text, 1.5f * s))
-                using (var p = Art.RoundRect(fr, fr.Height / 2))
-                    g.DrawPath(pen, p);
+                using (var path = Art.RoundRect(fr, focus == IdMain ? fr.Height / 2 : 8 * s))
+                    g.DrawPath(pen, path);
             }
         }
 
-        void DrawLabel(Graphics g, string text, Font font, int x, int y, int w, int h, Color color)
+        void DrawMainSwitch(Graphics g)
         {
-            TextRenderer.DrawText(g, text, font, Rectangle.Round(R(x, y, w, h)), color, pal.Bg,
-                TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.SingleLine);
+            float t = Ease(shown[IdMain]);
+            Color idle = pal.Dark ? Color.FromArgb(46, 49, 53) : Color.FromArgb(225, 228, 231);
+            Color track = Palette.Lerp(idle, pal.Accent, t);
+            if (hover == IdMain) track = Palette.Lerp(track, pal.Text, pressed == IdMain ? 0.14f : 0.06f);
+            using (var path = Art.RoundRect(rows[IdMain], 64 * s))
+            using (var brush = new SolidBrush(track))
+            using (var pen = new Pen(Palette.Lerp(track, pal.Text, 0.16f), s))
+            {
+                g.FillPath(brush, path);
+                g.DrawPath(pen, path);
+            }
+
+            // Fade the caption out as the eye crosses it, then reveal it on the other side.
+            bool right = t >= 0.5f;
+            int x = right ? 23 : 119;
+            Color ink = right ? pal.Bg : pal.Text;
+            float opacity = Math.Abs(2 * t - 1);
+            Label(g, right ? "Awake" : "Idle", titleFont, R(x, 37, 190, 44),
+                Palette.Lerp(track, ink, opacity), track, true);
+            Label(g, right ? "Sleep prevented" : "Sleep allowed", labelFont, R(x, 82, 190, 22),
+                Palette.Lerp(track, ink, opacity * 0.82f), track, true);
+
+            float cx = 76 + 180 * t;
+            float radius = pressed == IdMain && hover == IdMain ? 51 : 54;
+            using (var shadow = new SolidBrush(Color.FromArgb(40, Color.Black)))
+                g.FillEllipse(shadow, R(cx - radius, 75 - radius, radius * 2, radius * 2));
+            RectangleF bounds = R(cx - radius, 72 - radius, radius * 2, radius * 2);
+            if (eye != null)
+            {
+                try { eye.Draw(g, bounds, t); return; }
+                catch (ExternalException ex) { UseBasicEye(ex); }
+            }
+            using (var brush = new SolidBrush(pal.Bg)) g.FillEllipse(brush, bounds);
+            Art.DrawEye(g, R(cx - 28, 55, 56, 34), t, pal.Text, pal.Accent, pal.Bg, 3 * s);
         }
 
-        void DrawSwitch(Graphics g, RectangleF r, float t, bool hot, float pad)
+        void DrawFooter(Graphics g)
         {
-            Color off = hot ? pal.TrackHover : pal.Track;
-            Color on = hot ? pal.AccentHover : pal.Accent;
-            using (var p = Art.RoundRect(r, r.Height / 2))
-            using (var b = new SolidBrush(Palette.Lerp(off, on, t)))
-                g.FillPath(b, p);
+            using (var pen = new Pen(Palette.Lerp(pal.Bg, pal.Text, 0.22f), s))
+            using (var key = Art.RoundRect(R(23, 150, 52, 22), 5 * s))
+                g.DrawPath(pen, key);
+            Label(g, "Space", labelFont, R(23, 150, 52, 22), pal.Muted, pal.Bg, true);
+            Label(g, "to toggle", labelFont, R(82, 143, 90, 36), pal.Muted, pal.Bg);
+            Color ink = hover == IdPrefs || expanded ? pal.Text : pal.KnobOff;
+            Label(g, "Preferences", labelFont, R(194, 143, 92, 36), ink, pal.Bg, true);
+            int dy = expanded ? -2 : 2;
+            using (var pen = new Pen(ink, 1.6f * s))
+                g.DrawLines(pen, new[] { new PointF(291 * s, (161 - dy) * s), new PointF(296 * s, (161 + dy) * s),
+                                         new PointF(301 * s, (161 - dy) * s) });
+        }
 
-            float d = r.Height - pad * 2;
-            float x = r.X + pad + (r.Width - pad * 2 - d) * t;
-            float y = r.Y + pad;
-            using (var b = new SolidBrush(Color.FromArgb(pal.Dark ? 70 : 38, 0, 0, 0)))
-                g.FillEllipse(b, x, y + Math.Max(1f, d * 0.05f), d, d);
-            using (var b = new SolidBrush(Palette.Lerp(pal.KnobOff, pal.Bg, t)))
-                g.FillEllipse(b, x, y, d, d);
+        void DrawPreferences(Graphics g)
+        {
+            using (var line = new Pen(pal.Divider, s)) g.DrawLine(line, 24 * s, 184 * s, 308 * s, 184 * s);
+            using (var pen = new Pen(pal.Muted, 1.4f * s))
+            {
+                using (var path = Art.RoundRect(R(24, 203, 16, 11), 2 * s)) g.DrawPath(pen, path);
+                using (var dot = new SolidBrush(pal.Muted)) g.FillEllipse(dot, R(30.5f, 205, 3, 3));
+                g.DrawLine(pen, 32 * s, 214 * s, 32 * s, 217 * s);
+                g.DrawLine(pen, 28 * s, 217 * s, 36 * s, 217 * s);
+                for (int i = 0; i < 4; i++)
+                    g.DrawRectangle(pen, (25 + 8 * (i % 2)) * s, (243 + 8 * (i / 2)) * s, 5.5f * s, 5.5f * s);
+            }
+            Label(g, "Show awake dot", labelFont, R(54, 190, 208, 40), pal.Text, pal.Bg);
+            Label(g, "Start with Windows", labelFont, R(54, 230, 208, 40), pal.Text, pal.Bg);
+            for (int i = IdBadge; i <= IdStart; i++)
+            {
+                RectangleF r = switches[i];
+                float t = Ease(shown[i]);
+                Color off = hover == i ? pal.TrackHover : pal.Track;
+                Color on = hover == i ? pal.Text : pal.KnobOff;
+                using (var path = Art.RoundRect(r, r.Height / 2))
+                using (var brush = new SolidBrush(Palette.Lerp(off, on, t)))
+                    g.FillPath(brush, path);
+                using (var knob = new SolidBrush(Palette.Lerp(pal.KnobOff, pal.Bg, t)))
+                    g.FillEllipse(knob, r.X + (3 + 16 * t) * s, r.Y + 3 * s, 14 * s, 14 * s);
+            }
+        }
+
+        static void Label(Graphics g, string text, Font font, RectangleF bounds, Color color, Color background, bool center = false)
+        {
+            TextRenderer.DrawText(g, text, font, Rectangle.Round(bounds), color, background,
+                TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.SingleLine |
+                (center ? TextFormatFlags.HorizontalCenter : TextFormatFlags.Left));
         }
 
         // ---- input ----
 
         int Hit(Point p)
         {
-            for (int i = 0; i < Rows; i++) if (rows[i].Contains(p)) return i;
+            if (rows[IdPrefs].Contains(p)) return IdPrefs;
+            if (rows[IdMain].Contains(p)) return IdMain;
+            if (expanded && rows[IdBadge].Contains(p)) return IdBadge;
+            if (expanded && rows[IdStart].Contains(p)) return IdStart;
             return -1;
+        }
+
+        void MoveFocus(bool reverse)
+        {
+            int count = expanded ? TabOrder.Length : 2;
+            int i = showFocus ? Array.IndexOf(TabOrder, focus) : -1;
+            if (reverse && i < 0) i = 0;
+            focus = TabOrder[(i + (reverse ? count - 1 : 1)) % count];
+            showFocus = true;
+            Invalidate();
         }
 
         void SetShowFocus(bool show)
@@ -556,6 +689,8 @@ namespace Dexy
             base.OnMouseDown(e);
             if (e.Button != MouseButtons.Left) return;
             pressed = Hit(e.Location);
+            focus = -1;
+            Invalidate();
             SetShowFocus(false);
         }
 
@@ -566,6 +701,7 @@ namespace Dexy
             int h = Hit(e.Location);
             if (h >= 0 && h == pressed) Press(h);
             pressed = -1;
+            Invalidate();
         }
 
         protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
@@ -573,12 +709,12 @@ namespace Dexy
             switch (keyData)
             {
                 case Keys.Tab:
-                    focus = (focus + 1) % Rows; showFocus = true; Invalidate(); return true;
+                    MoveFocus(false); return true;
                 case Keys.Shift | Keys.Tab:
-                    focus = focus <= 0 ? Rows - 1 : focus - 1; showFocus = true; Invalidate(); return true;
+                    MoveFocus(true); return true;
                 case Keys.Space:
                 case Keys.Enter:
-                    Press(focus < 0 ? IdMain : focus); return true;
+                    Press(showFocus && focus >= 0 ? focus : IdMain); return true;
                 case Keys.Escape:
                     Hide(); return true;
             }
@@ -619,6 +755,7 @@ namespace Dexy
             tray.Visible = false;
             tray.Dispose();
             badge.Dispose();
+            ReleaseEye();
             titleFont.Dispose();
             labelFont.Dispose();
             anim.Dispose();

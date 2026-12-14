@@ -1,6 +1,6 @@
 # End-to-end test: silent install, app behaviour, upgrade, silent uninstall and cleanup.
 # Run: powershell -ExecutionPolicy Bypass -File tests\test.ps1 [-KeepInstalled]
-param([switch]$KeepInstalled)
+param([switch]$KeepInstalled, [switch]$Eye)
 $ErrorActionPreference = 'Stop'
 Add-Type -Namespace DexyTest -Name Power -MemberDefinition @'
 [DllImport("powrprof.dll")]
@@ -37,6 +37,7 @@ function WaitFor([scriptblock]$cond, [int]$ms = 8000) {
     return [bool](& $cond)
 }
 function DexyProcs { @(Get-Process Dexy -ErrorAction SilentlyContinue) }
+function SavedAwake { (Get-ItemProperty $settingsKey -ErrorAction SilentlyContinue).Awake }
 function RunValue { (Get-ItemProperty $runKey -ErrorAction SilentlyContinue).Dexy }
 Add-Type -Namespace DexyTest -Name Badge -MemberDefinition @'
 [DllImport("user32.dll", CharSet = CharSet.Unicode)]
@@ -97,7 +98,7 @@ Check 'single instance' ((DexyProcs).Count -eq 1)
 & $app --on
 Check 'on: display kept awake' (WaitFor { (Get-AwakeFlags) -band $ES_DISPLAY_REQUIRED } 3000)
 Check 'on: system kept awake' ((Get-AwakeFlags) -band $ES_SYSTEM_REQUIRED)
-Check 'on: state saved' ((Get-ItemProperty $settingsKey).Awake -eq 1)
+Check 'on: state saved' (WaitFor { (SavedAwake) -eq 1 })
 # Topmost, transparent, tool window, layered and no activation.
 $badgeStyles = 0x080800A8
 Check 'on: visible click-through badge' (WaitFor { ([DexyTest.Badge]::VisibleStyles() -band $badgeStyles) -eq $badgeStyles })
@@ -105,10 +106,11 @@ Check 'on: dot is top centre and clears the taskbar' ([DexyTest.Badge]::InsideWo
 
 & $app --off
 Check 'off: request released' (WaitFor { (Get-AwakeFlags) -eq $baseline } 3000)
-Check 'off: state saved' ((Get-ItemProperty $settingsKey).Awake -eq 0)
+Check 'off: state saved' (WaitFor { (SavedAwake) -eq 0 })
 Check 'off: badge hidden' (WaitFor { [DexyTest.Badge]::VisibleStyles() -eq 0 })
 
 & $app --on
+[void](WaitFor { (SavedAwake) -eq 1 })
 [void](WaitFor { (Get-AwakeFlags) -band $ES_DISPLAY_REQUIRED } 3000)
 & $app --quit
 Check 'quit exits' (WaitFor { -not (DexyProcs) })
@@ -128,6 +130,51 @@ $p0 = DexyProcs | Select-Object -First 1
 Check ('idle memory < 40 MB ({0:N1} MB)' -f ($p0.WorkingSet64 / 1MB)) ($p0.WorkingSet64 -lt 40MB)
 $cpu0 = $p0.TotalProcessorTime; Start-Sleep 3; $p0.Refresh()
 Check ('idle CPU ~0 ({0} ms over 3 s)' -f ($p0.TotalProcessorTime - $cpu0).TotalMilliseconds) (($p0.TotalProcessorTime - $cpu0).TotalMilliseconds -lt 50)
+
+if ($Eye) {
+    # Interactive desktop only. Keep the tray-only startup budget check above independent.
+    Write-Host 'Eye and main switch'
+    $views = (New-Item -ItemType Directory -Force "$root\obj\eye-test").FullName
+    $snap = Join-Path $PSScriptRoot 'Snap.ps1'
+    & $app --off
+    Check 'start from Idle' (WaitFor { (Get-ItemProperty $settingsKey).Awake -eq 0 })
+    Start-Process $lnk
+    Check 'shortcut opens tray instance' (WaitFor { $p0.Refresh(); $p0.MainWindowHandle -ne 0 })
+    & $snap -Out "$views\idle.png"
+    & $snap -Click '76,72' -Out "$views\awake.png"
+    Check 'eye click requests display and system' (WaitFor { (Get-AwakeFlags) -eq 3 })
+    Check 'eye click saves Awake' ((Get-ItemProperty $settingsKey).Awake -eq 1)
+    # Both views should contain the rendered lid, not the monochrome fallback.
+    foreach ($state in 'idle','awake') {
+        $view = [Drawing.Bitmap]::new("$views\$state.png")
+        try {
+            $skin = 0
+            for ($y = 0; $y -lt $view.Height; $y += 4) {
+                for ($x = 0; $x -lt $view.Width; $x += 4) {
+                    $pixel = $view.GetPixel($x, $y)
+                    if ($pixel.R -gt $pixel.G + 20 -and $pixel.G -gt $pixel.B + 5) { $skin++ }
+                }
+            }
+            Check "$state has rendered eye" ($skin -gt 100)
+        } finally { $view.Dispose() }
+    }
+    & $snap -Click '250,161' -Out "$views\preferences.png"
+    & $snap -Click '287,210'
+    Check 'preferences hide dot without releasing power' (WaitFor { [DexyTest.Badge]::VisibleStyles() -eq 0 -and (Get-AwakeFlags) -eq 3 })
+    & $snap -Click '287,210'
+    Check 'dot restored' (WaitFor { [DexyTest.Badge]::VisibleStyles() -ne 0 })
+    & $snap -Click '250,161'
+    $window = [DexyTest.Win]::FindWindow([IntPtr]::Zero, 'Dexy')
+    [void][DexyTest.Win]::PostMessage($window, 0x100, [IntPtr]27, [IntPtr]1)
+    Check 'Escape hides window' (WaitFor { -not [DexyTest.Win]::IsWindowVisible($window) })
+    Check 'hidden window keeps power request' ((Get-AwakeFlags) -eq 3)
+    Start-Process $lnk
+    Check 'shortcut reopens same instance' (WaitFor { [DexyTest.Win]::IsWindowVisible($window) })
+    & $snap -Out "$views\reopened.png"
+    [void][DexyTest.Win]::PostMessage($window, 0x100, [IntPtr]32, [IntPtr]1)
+    Check 'Space returns to Idle' (WaitFor { (Get-ItemProperty $settingsKey).Awake -eq 0 -and (Get-AwakeFlags) -eq $baseline })
+    & $snap -Out "$views\returned.png"
+}
 
 Write-Host 'Upgrade (reinstall while running, startup enabled)'
 # A fresh profile (e.g. a CI runner) may not have the Run key yet.
