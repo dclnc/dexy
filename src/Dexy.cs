@@ -250,6 +250,11 @@ namespace Dexy
         long lastTick;
         int hover = -1, pressed = -1, focus = -1;
         IntPtr hOn, hOff;
+        bool hotkey; // whether the global toggle shortcut is registered
+
+        // Global shortcut that toggles Awake from anywhere, even while the window is hidden.
+        const int HotkeyId = 1;
+        const string HotkeyText = "Ctrl+Alt+D";
 
         public bool Awake { get { return awake; } }
 
@@ -291,7 +296,8 @@ namespace Dexy
             tray.Visible = true;
             UpdateBadge();
 
-            if (!IsHandleCreated) CreateHandle(); // now, so commands work while hidden in the tray
+            if (!IsHandleCreated) CreateHandle(); // now, so commands and the hotkey work while hidden in the tray
+            miAwake.Text = hotkey ? "Awake\t" + HotkeyText : "Awake";
             Listen(Ipc.Show, ShowMain);
             Listen(Ipc.On, () => SetAwake(true));
             Listen(Ipc.Off, () => SetAwake(false));
@@ -719,6 +725,34 @@ namespace Dexy
                     Hide(); return true;
             }
             return base.ProcessCmdKey(ref msg, keyData);
+        }
+
+        // ---- global hotkey ----
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            // Fails quietly if another app already owns the combination.
+            hotkey = Native.RegisterHotKey(Handle, HotkeyId,
+                Native.MOD_CONTROL | Native.MOD_ALT | Native.MOD_NOREPEAT, (uint)Keys.D);
+            if (miAwake != null) miAwake.Text = hotkey ? "Awake\t" + HotkeyText : "Awake";
+        }
+
+        protected override void OnHandleDestroyed(EventArgs e)
+        {
+            if (hotkey) Native.UnregisterHotKey(Handle, HotkeyId);
+            hotkey = false;
+            base.OnHandleDestroyed(e);
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == Native.WM_HOTKEY && (int)m.WParam == HotkeyId)
+            {
+                SetAwake(!awake);
+                return;
+            }
+            base.WndProc(ref m);
         }
 
         // ---- window lifetime ----

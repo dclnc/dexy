@@ -14,6 +14,7 @@ Keeps your PC and screen awake while it's on.
 - Start with Windows: launches into the tray at sign-in and restores the last on/off state.
 - Right-click the tray icon and choose Theme to switch between Dark (default), Light and Auto.
 - Keyboard: Space toggles, Tab moves between controls, Esc hides.
+- Global shortcut: Ctrl+Alt+D switches between Awake and Idle from anywhere, even while Dexy is in the tray. If another app already uses that combination, Dexy leaves it alone and the tray menu shows no shortcut.
 - Command line: `Dexy.exe --on | --off | --toggle | --quit`.
 
 ## Build & test
