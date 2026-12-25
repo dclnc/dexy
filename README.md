@@ -9,6 +9,7 @@ Keeps your PC and screen awake while it's on.
 
 ## Using it
 - Turn on Keep awake to stop your PC and screen from sleeping. Closing the window keeps Dexy in the tray. Right-click the tray icon to quit.
+- Turn on Let the screen turn off to keep only the PC awake. Windows then turns the screen off after the idle time in its own power settings, unless another app keeps it on. This is off by default.
 - Show dot while on puts a small orange dot at the top centre of your primary desktop while Dexy is on. It stays clear of the taskbar and lets clicks pass through.
 - Start with Windows: launches into the tray at sign-in and restores the last on/off state.
 - Keyboard: Tab moves between the switches, Space changes the focused one, Esc hides the window.

@@ -131,6 +131,18 @@ Check ('idle memory < 40 MB ({0:N1} MB)' -f ($p0.WorkingSet64 / 1MB)) ($p0.Worki
 $cpu0 = $p0.TotalProcessorTime; Start-Sleep 3; $p0.Refresh()
 Check ('idle CPU ~0 ({0} ms over 3 s)' -f ($p0.TotalProcessorTime - $cpu0).TotalMilliseconds) (($p0.TotalProcessorTime - $cpu0).TotalMilliseconds -lt 50)
 
+& $app --quit
+[void](WaitFor { -not (DexyProcs) })
+Set-ItemProperty $settingsKey ScreenOff 1
+Start-Process $app '--tray'
+Check 'screen may turn off: only system kept awake' (WaitFor { (Get-AwakeFlags) -eq ($baseline -bor $ES_SYSTEM_REQUIRED) } 5000)
+& $app --quit
+[void](WaitFor { -not (DexyProcs) })
+Set-ItemProperty $settingsKey ScreenOff 0
+Start-Process $app '--tray'
+Check 'screen kept on again' (WaitFor { (Get-AwakeFlags) -band $ES_DISPLAY_REQUIRED } 5000)
+$p0 = DexyProcs | Select-Object -First 1
+
 if ($Window) {
     # Interactive desktop only. Keep the tray-only startup budget check above independent.
     Write-Host 'Window'
@@ -144,6 +156,11 @@ if ($Window) {
     & $snap -Click 'Keep awake' -Out "$views\on.png"
     Check 'switch requests display and system' (WaitFor { (Get-AwakeFlags) -eq 3 })
     Check 'switch saves On' ((Get-ItemProperty $settingsKey).Awake -eq 1)
+    & $snap -Click 'Let the screen turn off' -Out "$views\screen-off.png"
+    Check 'screen switch releases only the display' (WaitFor { (Get-AwakeFlags) -eq ($baseline -bor $ES_SYSTEM_REQUIRED) })
+    Check 'screen switch saved' ((Get-ItemProperty $settingsKey).ScreenOff -eq 1)
+    & $snap -Click 'Let the screen turn off'
+    Check 'screen switch keeps the display on again' (WaitFor { (Get-AwakeFlags) -eq 3 })
     & $snap -Click 'Show dot while on'
     Check 'dot hides without releasing power' (WaitFor { [DexyTest.Badge]::VisibleStyles() -eq 0 -and (Get-AwakeFlags) -eq 3 })
     & $snap -Click 'Show dot while on'

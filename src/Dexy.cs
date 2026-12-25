@@ -1,4 +1,4 @@
-// Dexy: keeps the system and display awake while switched on.
+// Dexy: keeps the system, and unless told otherwise the display, awake while switched on.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -76,9 +76,11 @@ namespace Dexy
         const uint Continuous = 0x80000000, SystemRequired = 0x1, DisplayRequired = 0x2;
 
         // Must run on a thread that lives as long as the app (the UI thread).
-        public static void Apply(bool on)
+        // With screenOff, Windows still turns the display off after its own idle time.
+        public static void Apply(bool on, bool screenOff)
         {
-            Native.SetThreadExecutionState(on ? Continuous | SystemRequired | DisplayRequired : Continuous);
+            uint keep = screenOff ? SystemRequired : SystemRequired | DisplayRequired;
+            Native.SetThreadExecutionState(on ? Continuous | keep : Continuous);
         }
     }
 
@@ -243,11 +245,11 @@ namespace Dexy
     {
         readonly Font labelFont, titleFont;
         readonly AwakeBadge badge;
-        readonly SwitchRow awakeRow, badgeRow, startupRow;
+        readonly SwitchRow awakeRow, screenRow, badgeRow, startupRow;
         readonly MenuItem miAwake;
         readonly NotifyIcon tray = new NotifyIcon();
         readonly List<EventWaitHandle> events = new List<EventWaitHandle>();
-        bool awake, showBadge, quitting;
+        bool awake, screenOff, showBadge, quitting;
         IntPtr hOn, hOff;
         bool hotkey; // whether the global toggle shortcut is registered
 
@@ -257,19 +259,22 @@ namespace Dexy
 
         public bool Awake { get { return awake; } }
 
-        public MainForm() : base("Dexy", 340, 192)
+        public MainForm() : base("Dexy", 340, 241)
         {
             labelFont = new Font(PickFont("Segoe UI Variable Text", "Segoe UI"), 13f * s, FontStyle.Regular, GraphicsUnit.Pixel);
             titleFont = new Font(PickFont("Segoe UI Variable Text Semibold", "Segoe UI Semibold"), 18f * s, FontStyle.Regular, GraphicsUnit.Pixel);
             awakeRow = Row("Keep awake", titleFont, 12, () => SetAwake(!awake));
-            badgeRow = Row("Show dot while on", labelFont, 84, () => SetBadge(!showBadge));
-            startupRow = Row("Start with Windows", labelFont, 133, () => SetStartup(!startupRow.Checked));
+            screenRow = Row("Let the screen turn off", labelFont, 84, () => SetScreenOff(!screenOff));
+            badgeRow = Row("Show dot while on", labelFont, 133, () => SetBadge(!showBadge));
+            startupRow = Row("Start with Windows", labelFont, 182, () => SetStartup(!startupRow.Checked));
 
             badge = new AwakeBadge(s);
             showBadge = Settings.Get("Badge", 1) == 1;
+            screenOff = Settings.Get("ScreenOff", 0) == 1;
             awake = Settings.Get("Awake", 0) == 1;
             try { Startup.Repair(Application.ExecutablePath); } catch { }
             awakeRow.Checked = awake;
+            screenRow.Checked = screenOff;
             badgeRow.Checked = showBadge;
             startupRow.Checked = Startup.IsEnabled();
 
@@ -285,7 +290,7 @@ namespace Dexy
 
             Native.DarkMenus();
             BuildTrayIcons();
-            Power.Apply(awake);
+            Power.Apply(awake, screenOff);
             tray.Visible = true;
             UpdateBadge();
 
@@ -337,11 +342,18 @@ namespace Dexy
         public void SetAwake(bool on)
         {
             awake = on;
-            Power.Apply(on);
+            Power.Apply(on, screenOff);
             UpdateBadge();
             Settings.Set("Awake", on ? 1 : 0);
             miAwake.Checked = awakeRow.Checked = on;
             UpdateTray();
+        }
+
+        void SetScreenOff(bool on)
+        {
+            screenRow.Checked = screenOff = on;
+            Settings.Set("ScreenOff", on ? 1 : 0);
+            Power.Apply(awake, on);
         }
 
         void SetBadge(bool on)
@@ -371,7 +383,7 @@ namespace Dexy
             if (quitting) return;
             quitting = true;
             UpdateBadge();
-            Power.Apply(false); // keeps the saved preference; only releases the request
+            Power.Apply(false, screenOff); // keeps the saved preference; only releases the request
             tray.Visible = false;
             Application.Exit();
         }
@@ -418,8 +430,12 @@ namespace Dexy
         protected override void OnPaint(PaintEventArgs e)
         {
             base.OnPaint(e);
-            float y = (float)Math.Round(131.5f * s);
-            using (var line = new Pen(Palette.Line, s)) e.Graphics.DrawLine(line, 24 * s, y, 316 * s, y);
+            using (var line = new Pen(Palette.Line, s))
+                foreach (float at in new[] { 131.5f, 180.5f })
+                {
+                    float y = (float)Math.Round(at * s);
+                    e.Graphics.DrawLine(line, 24 * s, y, 316 * s, y);
+                }
         }
 
         protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
