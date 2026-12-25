@@ -1,4 +1,4 @@
-// Vector artwork: the eye mark, app icon, tray icons and .ico writer.
+// Vector artwork: the cup mark, app icon, tray icons and .ico writer.
 using System;
 using System.Collections.Generic;
 using System.Drawing;
@@ -11,8 +11,8 @@ namespace Dexy
 {
     static class Art
     {
-        static readonly Color BrandA = Color.FromArgb(55, 55, 55);
-        static readonly Color BrandB = Color.FromArgb(6, 6, 6);
+        static readonly Color Tile = Color.FromArgb(240, 144, 63);
+        static readonly Color Ink = Color.FromArgb(28, 16, 6);
 
         public static void Smooth(Graphics g)
         {
@@ -33,75 +33,26 @@ namespace Dexy
             return p;
         }
 
-        static float Lerp(float a, float b, float t) { return a + (b - a) * t; }
-
-        static PointF Bez(PointF p0, PointF p1, PointF p2, PointF p3, float t)
+        // A coffee cup inside a size x size square: full and steaming when on, an empty outline when off.
+        static void DrawCup(Graphics g, float x, float y, float size, bool on, Color color, float width)
         {
-            float u = 1 - t;
-            float a = u * u * u, b = 3 * u * u * t, c = 3 * u * t * t, d = t * t * t;
-            return new PointF(a * p0.X + b * p1.X + c * p2.X + d * p3.X, a * p0.Y + b * p1.Y + c * p2.Y + d * p3.Y);
-        }
-
-        // An eye inside r. open = 0 is a closed, sleeping eye with lashes; open = 1 is wide open.
-        public static void DrawEye(Graphics g, RectangleF r, float open, Color stroke, Color iris, Color glint, float width)
-        {
-            open = Math.Max(0, Math.Min(1, open));
-            float cx = r.X + r.Width / 2, cy = r.Y + r.Height / 2, hw = r.Width / 2;
-            float k = (r.Height / 2) / 0.75f; // cubic control offset that peaks at r.Height / 2
-            float upper = cy + k * Lerp(0.42f, -1f, open);
-            float lower = cy + k * Lerp(0.42f, 1f, open);
-            var left = new PointF(cx - hw, cy);
-            var right = new PointF(cx + hw, cy);
-            var u1 = new PointF(cx - hw * 0.45f, upper);
-            var u2 = new PointF(cx + hw * 0.45f, upper);
-            var l1 = new PointF(cx - hw * 0.45f, lower);
-            var l2 = new PointF(cx + hw * 0.45f, lower);
-
-            using (var path = new GraphicsPath())
+            float u = size / 24;
+            using (var pen = new Pen(color, width) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
+            using (var cup = new GraphicsPath())
             {
-                path.AddBezier(left, u1, u2, right);
-                path.AddBezier(right, l2, l1, left);
-                path.CloseFigure();
-
-                if (open > 0.02f)
+                float left = x + 3 * u, right = x + 17 * u, top = y + 9 * u, bottom = y + 21 * u, d = 9 * u;
+                cup.AddLine(left, top, right, top);
+                cup.AddArc(right - d, bottom - d, d, d, 0, 90);
+                cup.AddArc(left, bottom - d, d, d, 90, 90);
+                cup.CloseFigure();
+                if (on)
                 {
-                    GraphicsState state = g.Save();
-                    g.SetClip(path, CombineMode.Intersect);
-                    float pr = r.Height * 0.36f;
-                    using (var b = new SolidBrush(iris)) g.FillEllipse(b, cx - pr, cy - pr, pr * 2, pr * 2);
-                    float gr = pr * 0.34f;
-                    using (var b = new SolidBrush(Color.FromArgb((int)(glint.A * open), glint)))
-                        g.FillEllipse(b, cx + pr * 0.12f, cy - pr * 0.62f, gr * 2, gr * 2);
-                    g.Restore(state);
+                    using (var brush = new SolidBrush(color)) g.FillPath(brush, cup);
+                    g.DrawLine(pen, x + 7.5f * u, y + 2.5f * u, x + 7.5f * u, y + 5 * u);
+                    g.DrawLine(pen, x + 12.5f * u, y + 2.5f * u, x + 12.5f * u, y + 5 * u);
                 }
-
-                using (var pen = new Pen(stroke, width))
-                {
-                    pen.LineJoin = LineJoin.Round;
-                    pen.StartCap = LineCap.Round;
-                    pen.EndCap = LineCap.Round;
-                    g.DrawPath(pen, path);
-                }
-            }
-
-            float lash = 1 - open * 2.5f;
-            if (lash > 0)
-            {
-                using (var pen = new Pen(Color.FromArgb((int)(stroke.A * lash), stroke), width))
-                {
-                    pen.StartCap = LineCap.Round;
-                    pen.EndCap = LineCap.Round;
-                    float len = r.Height * 0.30f;
-                    float[] ts = { 0.22f, 0.5f, 0.78f };
-                    float[] dx = { -0.6f, 0f, 0.6f };
-                    for (int i = 0; i < 3; i++)
-                    {
-                        PointF p = Bez(left, l1, l2, right, ts[i]);
-                        float n = (float)Math.Sqrt(dx[i] * dx[i] + 1);
-                        float nx = dx[i] / n, ny = 1 / n;
-                        g.DrawLine(pen, p.X + nx * width * 0.8f, p.Y + ny * width * 0.8f, p.X + nx * len, p.Y + ny * len);
-                    }
-                }
+                g.DrawPath(pen, cup);
+                g.DrawArc(pen, x + 13.5f * u, y + 10.5f * u, 7.5f * u, 6.5f * u, -80, 160);
             }
         }
 
@@ -111,20 +62,17 @@ namespace Dexy
             float inset = size >= 32 ? size * 0.04f : 0;
             r.Inflate(-inset, -inset);
             using (var path = RoundRect(r, r.Width * 0.24f))
-            using (var b = new LinearGradientBrush(r, BrandA, BrandB, 45f))
+            using (var b = new SolidBrush(Tile))
                 g.FillPath(b, path);
-            float ew = r.Width * 0.68f, eh = ew * 0.6f;
-            var er = new RectangleF(r.X + (r.Width - ew) / 2, r.Y + (r.Height - eh) / 2, ew, eh);
-            DrawEye(g, er, 1f, Color.White, Color.White, BrandB, Math.Max(1.25f, size * 0.07f));
+            float cup = r.Width * 0.62f;
+            DrawCup(g, r.X + (r.Width - cup) / 2, r.Y + (r.Height - cup) / 2 - cup * 0.01f, cup, true, Ink, Math.Max(1.1f, cup * 0.075f));
         }
 
-        // Tray: use the taskbar contrast for both eye states.
+        // Tray: use the taskbar contrast for both states.
         public static void DrawTray(Graphics g, float size, bool on, bool darkTaskbar)
         {
             Color c = darkTaskbar ? Color.FromArgb(235, 255, 255, 255) : Color.FromArgb(230, 28, 28, 28);
-            float ew = size * 0.84f, eh = ew * 0.6f;
-            var er = new RectangleF((size - ew) / 2, (size - eh) / 2 - (on ? 0 : size * 0.1f), ew, eh);
-            DrawEye(g, er, on ? 1f : 0f, c, c, darkTaskbar ? Color.Black : Color.White, Math.Max(1.4f, size * 0.1f));
+            DrawCup(g, 0, 0, size, on, c, Math.Max(1.3f, size * 0.08f));
         }
 
         public static Icon LoadAppIcon()

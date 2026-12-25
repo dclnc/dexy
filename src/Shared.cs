@@ -65,40 +65,25 @@ namespace Dexy
         [DllImport("user32.dll")]
         public static extern bool UnregisterHotKey(IntPtr hwnd, int id);
 
-        // Undocumented but stable since Windows 10 1903: lets native (tray) menus follow dark mode.
+        // Undocumented but stable since Windows 10 1903: makes native (tray) menus dark.
         [DllImport("uxtheme.dll", EntryPoint = "#135")]
         static extern int SetPreferredAppMode(int mode);
 
         [DllImport("uxtheme.dll", EntryPoint = "#136")]
         static extern void FlushMenuThemes();
 
-        public static void SetMenuTheme(bool dark)
+        public static void DarkMenus()
         {
-            try { SetPreferredAppMode(dark ? 2 : 3); FlushMenuThemes(); }
+            try { SetPreferredAppMode(2); FlushMenuThemes(); }
             catch { }
         }
     }
 
-    sealed class Palette
+    // The app-style colours. Dexy is always dark.
+    static class Palette
     {
-        public bool Dark;
-        public Color Bg, Text, Muted, Track, TrackHover, Accent, AccentHover, KnobOff, Divider;
-
-        public static Palette For(bool dark)
-        {
-            var p = new Palette();
-            p.Dark = dark;
-            p.Bg = C(dark ? 0x101010 : 0xFAFAFA);
-            p.Text = C(dark ? 0xFFFFFF : 0x101010);
-            p.Muted = C(dark ? 0xADADAD : 0x606060);
-            p.Track = C(dark ? 0x393939 : 0xCCCCCC);
-            p.TrackHover = C(dark ? 0x505050 : 0xBBBBBB);
-            p.Accent = p.Text;
-            p.AccentHover = C(dark ? 0xDEDEDE : 0x303030);
-            p.KnobOff = C(dark ? 0xC5C5C5 : 0x555555);
-            p.Divider = C(dark ? 0x303030 : 0xDDDDDD);
-            return p;
-        }
+        public static readonly Color Bg = C(0x18181A), Raised = C(0x222225), Control = C(0x2C2C30), Line = C(0x2B2B2E), Track = C(0x6B6B72),
+            Text = C(0xE8E8EA), Muted = C(0xA0A0A7), Accent = C(0xF0903F), OnAccent = C(0x1C1006), Danger = C(0xF2666A);
 
         static Color C(int rgb) { return Color.FromArgb(255, (rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255); }
 
@@ -116,17 +101,16 @@ namespace Dexy
     {
         const string Key = @"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
 
-        public static bool AppsDark() { return Settings.ReadInt(Key, "AppsUseLightTheme", 1) == 0; }
         public static bool TaskbarDark() { return Settings.ReadInt(Key, "SystemUsesLightTheme", 0) == 0; }
 
-        // Dark/light title bar, and on Windows 11 a caption painted the same colour as the window.
-        public static void ApplyTitleBar(IntPtr hwnd, Palette p)
+        // Dark title bar, and on Windows 11 a caption painted the same colour as the window.
+        public static void ApplyTitleBar(IntPtr hwnd)
         {
-            int dark = p.Dark ? 1 : 0;
+            int dark = 1;
             Native.DwmSetWindowAttribute(hwnd, 20, ref dark, 4);
-            int caption = ColorRef(p.Bg);
+            int caption = ColorRef(Palette.Bg);
             Native.DwmSetWindowAttribute(hwnd, 35, ref caption, 4);
-            int text = ColorRef(p.Text);
+            int text = ColorRef(Palette.Text);
             Native.DwmSetWindowAttribute(hwnd, 36, ref text, 4);
         }
 
@@ -259,7 +243,6 @@ namespace Dexy
     abstract class PanelForm : Form
     {
         protected readonly float s;
-        protected Palette pal;
 
         protected PanelForm(string title, int width, int height)
         {
@@ -271,6 +254,7 @@ namespace Dexy
             MinimizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
             AutoScaleMode = AutoScaleMode.None;
+            BackColor = Palette.Bg;
             ClientSize = new Size(Px(width), Px(height));
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint, true);
         }
@@ -287,18 +271,10 @@ namespace Dexy
             return SystemFonts.MessageBoxFont.Name;
         }
 
-        protected void SetPalette(Palette p)
-        {
-            pal = p;
-            BackColor = p.Bg;
-            if (IsHandleCreated) ThemeInfo.ApplyTitleBar(Handle, p);
-            Invalidate();
-        }
-
         protected override void OnHandleCreated(EventArgs e)
         {
             base.OnHandleCreated(e);
-            if (pal != null) ThemeInfo.ApplyTitleBar(Handle, pal);
+            ThemeInfo.ApplyTitleBar(Handle);
         }
 
         protected override void OnPaintBackground(PaintEventArgs e) { }
@@ -306,7 +282,7 @@ namespace Dexy
         protected override void OnPaint(PaintEventArgs e)
         {
             Art.Smooth(e.Graphics);
-            e.Graphics.Clear(pal.Bg);
+            e.Graphics.Clear(Palette.Bg);
             base.OnPaint(e);
         }
     }

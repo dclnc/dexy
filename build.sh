@@ -28,9 +28,8 @@ common=("$src/Shared.cs" "$src/Art.cs")
 compile -target:exe "-out:$obj/IconGen.exe" "-r:$refdir/System.Drawing.dll" "$src/IconGen.cs" "$src/Art.cs"
 mono "$obj/IconGen.exe" "$obj/dexy.ico" "$obj/dexy.png"
 
-compile -target:winexe -unsafe "-out:$obj/Dexy.exe" "-win32icon:$obj/dexy.ico" "-win32manifest:$src/app.manifest" \
-    "-resource:$obj/dexy.ico,Dexy.ico" "-resource:$src/EyeLayers.bin,Layers.bin" "-resource:$src/Eye.cso,Eye.cso" \
-    "${refs[@]}" "$src/Dexy.cs" "$src/LivingEye.cs" "$src/EyeDevice.cs" "${common[@]}"
+compile -target:winexe "-out:$obj/Dexy.exe" "-win32icon:$obj/dexy.ico" "-win32manifest:$src/app.manifest" \
+    "-resource:$obj/dexy.ico,Dexy.ico" "${refs[@]}" "$src/Dexy.cs" "${common[@]}"
 
 compile -target:winexe "-out:$dist/DexySetup.exe" "-win32icon:$obj/dexy.ico" "-win32manifest:$src/app.manifest" \
     "-resource:$obj/dexy.ico,Dexy.ico" "-resource:$obj/Dexy.exe,Dexy.exe" "${refs[@]}" "$src/Setup.cs" "${common[@]}"

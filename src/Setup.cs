@@ -249,15 +249,14 @@ namespace Dexy
         public SetupForm(bool uninstall) : base(uninstall ? "Uninstall Dexy" : "Dexy Setup", 340, 300)
         {
             this.uninstall = uninstall;
-            SetPalette(Palette.For(true));
 
-            string family = PickFont("Segoe UI Variable Display", "Segoe UI");
-            titleFont = new Font(family, 24f * s, FontStyle.Bold, GraphicsUnit.Pixel);
-            buttonFont = new Font(family, 14f * s, FontStyle.Bold, GraphicsUnit.Pixel);
-            smallFont = new Font(family, 12f * s, FontStyle.Regular, GraphicsUnit.Pixel);
+            string family = PickFont("Segoe UI Variable Text", "Segoe UI"), semibold = PickFont("Segoe UI Variable Text Semibold", "Segoe UI Semibold");
+            titleFont = new Font(semibold, 18f * s, FontStyle.Regular, GraphicsUnit.Pixel);
+            buttonFont = new Font(family, 13f * s, FontStyle.Regular, GraphicsUnit.Pixel);
+            smallFont = buttonFont;
 
             rIcon = R(130, 40, 80, 80);
-            rButton = R(90, 212, 160, 44);
+            rButton = R(110, 216, 120, 32);
         }
 
         string ButtonText
@@ -267,8 +266,8 @@ namespace Dexy
                 switch (state)
                 {
                     case St.Ready: return uninstall ? "Uninstall" : "Install";
-                    case St.Busy: return "···";
-                    case St.Done: return uninstall ? "Close" : "Open";
+                    case St.Busy: return uninstall ? "Uninstalling…" : "Installing…";
+                    case St.Done: return uninstall ? "Close" : "Open Dexy";
                     default: return "Close";
                 }
             }
@@ -288,9 +287,9 @@ namespace Dexy
             {
                 float d = 30 * s;
                 var b = new RectangleF(rIcon.Right - d * 0.7f, rIcon.Bottom - d * 0.7f, d, d);
-                using (var br = new SolidBrush(pal.Bg)) g.FillEllipse(br, RectangleF.Inflate(b, 3 * s, 3 * s));
-                using (var br = new SolidBrush(pal.Text)) g.FillEllipse(br, b);
-                using (var pen = new Pen(pal.Bg, 2.6f * s))
+                using (var br = new SolidBrush(Palette.Bg)) g.FillEllipse(br, RectangleF.Inflate(b, 3 * s, 3 * s));
+                using (var br = new SolidBrush(Palette.Text)) g.FillEllipse(br, b);
+                using (var pen = new Pen(Palette.Bg, 2.6f * s))
                 {
                     pen.StartCap = pen.EndCap = LineCap.Round;
                     pen.LineJoin = LineJoin.Round;
@@ -305,19 +304,19 @@ namespace Dexy
 
             const TextFormatFlags center = TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter |
                                            TextFormatFlags.SingleLine | TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis;
-            TextRenderer.DrawText(g, "Dexy", titleFont, new Rectangle(0, Px(134), ClientSize.Width, Px(34)), pal.Text, pal.Bg, center);
+            TextRenderer.DrawText(g, "Dexy", titleFont, new Rectangle(0, Px(134), ClientSize.Width, Px(34)), Palette.Text, Palette.Bg, center);
             string sub = state == St.Failed ? error : "v" + Product.Version;
             TextRenderer.DrawText(g, sub, smallFont, new Rectangle(Px(16), Px(170), ClientSize.Width - Px(32), Px(22)),
-                state == St.Failed ? pal.Text : pal.Muted, pal.Bg, center);
+                state == St.Failed ? Palette.Danger : Palette.Muted, Palette.Bg, center);
 
-            Color bc = state == St.Busy ? pal.Track : (hot ? pal.AccentHover : pal.Accent);
+            Color bc = state == St.Busy ? Palette.Control : hot ? Color.White : Palette.Text;
             RectangleF br2 = rButton;
             if (down && hot) br2.Inflate(-1.5f * s, -1.5f * s);
-            using (var p = Art.RoundRect(br2, br2.Height / 2))
+            using (var p = Art.RoundRect(br2, 8 * s))
             using (var b = new SolidBrush(bc))
                 g.FillPath(b, p);
             TextRenderer.DrawText(g, ButtonText, buttonFont, Rectangle.Round(rButton),
-                state == St.Busy ? pal.Muted : pal.Bg, bc, center);
+                state == St.Busy ? Palette.Muted : Palette.Bg, bc, center);
         }
 
         void Act()

@@ -1,4 +1,4 @@
-# UI helper: capture the Dexy window to PNG and click inside it (client coords in 96-dpi units).
+# UI helper: capture the Dexy window to PNG and press one of its switches by its label.
 param([string]$Out, [string]$Click, [string]$Proc = 'Dexy', [switch]$Badge)
 Add-Type -AssemblyName System.Drawing
 if (-not ('DexyTest.Win' -as [type])) {
@@ -7,8 +7,8 @@ Add-Type -Namespace DexyTest -Name Win -MemberDefinition @'
 [DllImport("user32.dll")] public static extern bool GetWindowRect(System.IntPtr h, out RECT r);
 [DllImport("user32.dll")] public static extern System.IntPtr SendMessage(System.IntPtr h, uint m, System.IntPtr w, System.IntPtr l);
 [DllImport("user32.dll")] public static extern bool PostMessage(System.IntPtr h, uint m, System.IntPtr w, System.IntPtr l);
-[DllImport("user32.dll")] public static extern uint GetDpiForWindow(System.IntPtr h);
 [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern System.IntPtr FindWindow(System.IntPtr cls, string title);
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern System.IntPtr FindWindowEx(System.IntPtr parent, System.IntPtr after, System.IntPtr cls, string title);
 [DllImport("user32.dll")] public static extern bool IsWindowVisible(System.IntPtr h);
 [DllImport("user32.dll")] static extern System.IntPtr GetDC(System.IntPtr h);
 [DllImport("user32.dll")] static extern int ReleaseDC(System.IntPtr h, System.IntPtr dc);
@@ -30,14 +30,10 @@ if ($Proc -eq 'Dexy') {
     $h = (Get-Process $Proc | Where-Object MainWindowHandle -ne 0 | Select-Object -First 1).MainWindowHandle
 }
 if (-not $h -or -not [DexyTest.Win]::IsWindowVisible($h)) { throw 'Dexy window not found' }
-$scale = [DexyTest.Win]::GetDpiForWindow($h) / 96.0
 if ($Click) {
-    $x, $y = $Click -split ',' | ForEach-Object { [int]([double]$_ * $scale) }
-    $lp = [IntPtr](($y -shl 16) -bor $x)
-    [void][DexyTest.Win]::SendMessage($h, 0x200, [IntPtr]0, $lp) # move
-    [void][DexyTest.Win]::SendMessage($h, 0x201, [IntPtr]1, $lp) # down
-    [void][DexyTest.Win]::SendMessage($h, 0x202, [IntPtr]0, $lp) # up
-    [void][DexyTest.Win]::SendMessage($h, 0x200, [IntPtr]0, [IntPtr]([int](5 * $scale) * 65537)) # move away
+    $switch = [DexyTest.Win]::FindWindowEx($h, [IntPtr]::Zero, [IntPtr]::Zero, $Click)
+    if ($switch -eq [IntPtr]::Zero) { throw "No switch named $Click" }
+    [void][DexyTest.Win]::SendMessage($switch, 0xF5, [IntPtr]0, [IntPtr]0) # BM_CLICK
 }
 if ($Out) {
     Start-Sleep -Milliseconds 400 # let the toggle animation finish
