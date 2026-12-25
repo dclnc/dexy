@@ -18,7 +18,7 @@ namespace Dexy
     static class Product
     {
         // The release version: the workflow checks release tags against it.
-        public const string Version = "1.3.0";
+        public const string Version = "1.4.0";
     }
 
     // Named kernel objects used for single-instance and for commands sent to the running app.
