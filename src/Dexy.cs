@@ -80,7 +80,7 @@ namespace Dexy
         public static void Apply(bool on, bool screenOff)
         {
             uint keep = screenOff ? SystemRequired : SystemRequired | DisplayRequired;
-            Native.SetThreadExecutionState(on ? Continuous | keep : Continuous);
+            Native.SetThreadExecutionState(Continuous);
         }
     }
 
