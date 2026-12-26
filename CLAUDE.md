@@ -3,6 +3,8 @@
 ## Always release after changing the app
 Any change that alters what ships in `Dexy.exe` or `DexySetup.exe` (anything under `src/`, `build.ps1` or `build.sh`) must end with a version bump and a release. Do this after the change is committed and pushed to `main`, without waiting to be asked. Changes that only touch docs, tests, `tools/` or this file don't need a release.
 
+Before you push an app change to `main`, commit it and run `/code-review medium origin/main...HEAD`. Fix anything Important before you start the release.
+
 1. Pick the next version with semver from the latest `v*` tag (`git describe --tags --abbrev=0`):
    - Patch (`1.3.0` → `1.3.1`) for fixes and visual tweaks.
    - Minor (`1.3.0` → `1.4.0`) for new features or settings.
