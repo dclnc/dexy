@@ -48,6 +48,8 @@ struct Rect { public int Left, Top, Right, Bottom; }
 [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr hwnd, out Rect bounds);
 [DllImport("user32.dll")] static extern bool SystemParametersInfo(uint action, uint param, out Rect area, uint flags);
 [DllImport("user32.dll")] static extern bool GetLayeredWindowAttributes(IntPtr hwnd, out int key, out byte alpha, out int flags);
+[DllImport("user32.dll", EntryPoint = "SystemParametersInfo")] static extern bool SetParameter(uint action, uint param, IntPtr value, uint flags);
+public static void SetMenuAnimation(bool on) { SetParameter(0x1003, 0, (IntPtr)(on ? 1 : 0), 2); } // SPI_SETMENUANIMATION, tell other apps
 static System.Collections.Generic.List<IntPtr> Visible() {
     var found = new System.Collections.Generic.List<IntPtr>();
     IntPtr hwnd = IntPtr.Zero;
@@ -132,6 +134,11 @@ $seen = 1..15 | ForEach-Object { [DexyTest.Border]::Opacity(); Start-Sleep -Mill
 Check ('on: border stays faint ({0} to {1} of 255)' -f $seen.Minimum, $seen.Maximum) ($seen.Minimum -gt 0 -and $seen.Maximum -lt 180)
 $animated = [Windows.Forms.SystemInformation]::IsMenuAnimationEnabled
 Check "on: border pulses only if Windows animates (animates: $animated)" (($seen.Maximum -gt $seen.Minimum) -eq $animated)
+function BorderMoves { @(1..8 | ForEach-Object { [DexyTest.Border]::Opacity(); Start-Sleep -Milliseconds 150 } | Select-Object -Unique).Count -gt 1 }
+try {
+    [DexyTest.Border]::SetMenuAnimation(-not $animated)
+    Check 'on: border follows a change to the animation setting' (WaitFor { (BorderMoves) -eq (-not $animated) } 5000)
+} finally { [DexyTest.Border]::SetMenuAnimation($animated) }
 
 & $app --off
 Check 'off: request released' (WaitFor { (Get-AwakeFlags) -eq $baseline } 3000)

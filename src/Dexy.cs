@@ -404,7 +404,7 @@ namespace Dexy
 
         void OnPrefChanged(object sender, UserPreferenceChangedEventArgs e)
         {
-            if (e.Category == UserPreferenceCategory.Desktop) Post(UpdateBorder); // the taskbar may have moved
+            Post(UpdateBorder); // the taskbar may have moved, or animation effects been switched
             if (e.Category == UserPreferenceCategory.General || e.Category == UserPreferenceCategory.Color ||
                 e.Category == UserPreferenceCategory.VisualStyle) Post(BuildTrayIcons); // the taskbar may have changed colour
         }
