@@ -39,27 +39,52 @@ function WaitFor([scriptblock]$cond, [int]$ms = 8000) {
 function DexyProcs { @(Get-Process Dexy -ErrorAction SilentlyContinue) }
 function SavedAwake { (Get-ItemProperty $settingsKey -ErrorAction SilentlyContinue).Awake }
 function RunValue { (Get-ItemProperty $runKey -ErrorAction SilentlyContinue).Dexy }
-Add-Type -Namespace DexyTest -Name Badge -MemberDefinition @'
+Add-Type -Namespace DexyTest -Name Border -MemberDefinition @'
 [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-static extern IntPtr FindWindow(string className, string title);
+static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string className, string title);
 [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
 [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr hwnd, int index);
 struct Rect { public int Left, Top, Right, Bottom; }
 [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr hwnd, out Rect bounds);
 [DllImport("user32.dll")] static extern bool SystemParametersInfo(uint action, uint param, out Rect area, uint flags);
-public static bool InsideWorkArea() {
-    Rect dot, area;
-    return GetWindowRect(FindWindow(null, "Dexy - Awake"), out dot)
-        && SystemParametersInfo(0x30, 0, out area, 0) // SPI_GETWORKAREA
-        && Math.Abs(dot.Left + dot.Right - area.Left - area.Right) <= 2
-        && dot.Top >= area.Top && dot.Top - area.Top <= (dot.Bottom - dot.Top) / 4
-        && dot.Right <= area.Right && dot.Bottom <= area.Bottom;
+[DllImport("user32.dll")] static extern bool GetLayeredWindowAttributes(IntPtr hwnd, out int key, out byte alpha, out int flags);
+static System.Collections.Generic.List<IntPtr> Visible() {
+    var found = new System.Collections.Generic.List<IntPtr>();
+    IntPtr hwnd = IntPtr.Zero;
+    while ((hwnd = FindWindowEx(IntPtr.Zero, hwnd, null, "Dexy - Awake")) != IntPtr.Zero)
+        if (IsWindowVisible(hwnd)) found.Add(hwnd);
+    return found;
 }
-public static int VisibleStyles() {
-    IntPtr hwnd = FindWindow(null, "Dexy - Awake");
-    return IsWindowVisible(hwnd) ? GetWindowLong(hwnd, -20) : 0;
+public static int Count() { return Visible().Count; }
+// The styles every visible edge has.
+public static int Styles() {
+    int styles = Count() == 0 ? 0 : -1;
+    foreach (var hwnd in Visible()) styles &= GetWindowLong(hwnd, -20);
+    return styles;
+}
+// One thin edge along each side of the work area, and nothing over the middle.
+public static bool FramesWorkArea() {
+    Rect area;
+    if (!SystemParametersInfo(0x30, 0, out area, 0)) return false; // SPI_GETWORKAREA
+    int top = 0, bottom = 0, left = 0, right = 0;
+    foreach (var hwnd in Visible()) {
+        Rect e;
+        GetWindowRect(hwnd, out e);
+        int w = e.Right - e.Left, h = e.Bottom - e.Top;
+        if (e.Left < area.Left || e.Top < area.Top || e.Right > area.Right || e.Bottom > area.Bottom || Math.Min(w, h) > 20) return false;
+        if (w == area.Right - area.Left) { if (e.Top == area.Top) top++; if (e.Bottom == area.Bottom) bottom++; }
+        else if (h >= area.Bottom - area.Top - 40) { if (e.Left == area.Left) left++; if (e.Right == area.Right) right++; }
+    }
+    return top == 1 && bottom == 1 && left == 1 && right == 1;
+}
+// Opacity of the first edge, 0 to 255.
+public static int Opacity() {
+    int key, flags; byte alpha;
+    var edges = Visible();
+    return edges.Count > 0 && GetLayeredWindowAttributes(edges[0], out key, out alpha, out flags) ? alpha : -1;
 }
 '@
+Add-Type -AssemblyName System.Windows.Forms
 
 # Stop any dev copy so the test starts from a known state.
 if (DexyProcs) { Start-Process (Join-Path $root 'dist\Dexy.exe') '--quit'; [void](WaitFor { -not (DexyProcs) }) }
@@ -100,14 +125,18 @@ Check 'on: display kept awake' (WaitFor { (Get-AwakeFlags) -band $ES_DISPLAY_REQ
 Check 'on: system kept awake' ((Get-AwakeFlags) -band $ES_SYSTEM_REQUIRED)
 Check 'on: state saved' (WaitFor { (SavedAwake) -eq 1 })
 # Topmost, transparent, tool window, layered and no activation.
-$badgeStyles = 0x080800A8
-Check 'on: visible click-through badge' (WaitFor { ([DexyTest.Badge]::VisibleStyles() -band $badgeStyles) -eq $badgeStyles })
-Check 'on: dot is top centre and clears the taskbar' ([DexyTest.Badge]::InsideWorkArea())
+$borderStyles = 0x080800A8
+Check 'on: visible click-through border' (WaitFor { [DexyTest.Border]::Count() -eq 4 -and ([DexyTest.Border]::Styles() -band $borderStyles) -eq $borderStyles })
+Check 'on: border frames the screen and clears the taskbar' ([DexyTest.Border]::FramesWorkArea())
+$seen = 1..15 | ForEach-Object { [DexyTest.Border]::Opacity(); Start-Sleep -Milliseconds 150 } | Measure-Object -Minimum -Maximum
+Check ('on: border stays faint ({0} to {1} of 255)' -f $seen.Minimum, $seen.Maximum) ($seen.Minimum -gt 0 -and $seen.Maximum -lt 180)
+$animated = [Windows.Forms.SystemInformation]::IsMenuAnimationEnabled
+Check "on: border pulses only if Windows animates (animates: $animated)" (($seen.Maximum -gt $seen.Minimum) -eq $animated)
 
 & $app --off
 Check 'off: request released' (WaitFor { (Get-AwakeFlags) -eq $baseline } 3000)
 Check 'off: state saved' (WaitFor { (SavedAwake) -eq 0 })
-Check 'off: badge hidden' (WaitFor { [DexyTest.Badge]::VisibleStyles() -eq 0 })
+Check 'off: border hidden' (WaitFor { [DexyTest.Border]::Count() -eq 0 })
 
 & $app --on
 [void](WaitFor { (SavedAwake) -eq 1 })
@@ -125,7 +154,7 @@ Check 'toggle from stopped saves On' (WaitFor { (Get-ItemProperty $settingsKey).
 Check 'toggle instance exits' (WaitFor { -not (DexyProcs) })
 Start-Process $app '--tray'
 Check 'restart restores On' (WaitFor { (Get-AwakeFlags) -band $ES_DISPLAY_REQUIRED } 5000)
-Check 'restart restores badge' (WaitFor { [DexyTest.Badge]::VisibleStyles() -ne 0 })
+Check 'restart restores border' (WaitFor { [DexyTest.Border]::Count() -eq 4 })
 $p0 = DexyProcs | Select-Object -First 1
 Check ('idle memory < 40 MB ({0:N1} MB)' -f ($p0.WorkingSet64 / 1MB)) ($p0.WorkingSet64 -lt 40MB)
 $cpu0 = $p0.TotalProcessorTime; Start-Sleep 3; $p0.Refresh()
@@ -161,10 +190,10 @@ if ($Window) {
     Check 'screen switch saved' ((Get-ItemProperty $settingsKey).ScreenOff -eq 1)
     & $snap -Click 'Let the screen turn off'
     Check 'screen switch keeps the display on again' (WaitFor { (Get-AwakeFlags) -eq 3 })
-    & $snap -Click 'Show dot while on'
-    Check 'dot hides without releasing power' (WaitFor { [DexyTest.Badge]::VisibleStyles() -eq 0 -and (Get-AwakeFlags) -eq 3 })
-    & $snap -Click 'Show dot while on'
-    Check 'dot restored' (WaitFor { [DexyTest.Badge]::VisibleStyles() -ne 0 })
+    & $snap -Click 'Show border while on'
+    Check 'border hides without releasing power' (WaitFor { [DexyTest.Border]::Count() -eq 0 -and (Get-AwakeFlags) -eq 3 })
+    & $snap -Click 'Show border while on'
+    Check 'border restored' (WaitFor { [DexyTest.Border]::Count() -eq 4 })
     $hwnd = [DexyTest.Win]::FindWindow([IntPtr]::Zero, 'Dexy')
     [void][DexyTest.Win]::PostMessage($hwnd, 0x100, [IntPtr]27, [IntPtr]1)
     Check 'Escape hides window' (WaitFor { -not [DexyTest.Win]::IsWindowVisible($hwnd) })
