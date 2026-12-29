@@ -241,6 +241,7 @@ namespace Dexy
         readonly bool uninstall;
         readonly Font titleFont, buttonFont, smallFont;
         readonly RectangleF rIcon, rButton;
+        readonly Image picture = new Bitmap(Assembly.GetExecutingAssembly().GetManifestResourceStream("Dexy.png"));
         St state = St.Ready;
         bool hot, down;
         string error;
@@ -279,8 +280,8 @@ namespace Dexy
             Graphics g = e.Graphics;
 
             GraphicsState gs = g.Save();
-            g.TranslateTransform(rIcon.X, rIcon.Y);
-            Art.DrawAppIcon(g, rIcon.Width);
+            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            g.DrawImage(picture, rIcon);
             g.Restore(gs);
 
             if (state == St.Done)
