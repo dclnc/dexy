@@ -49,7 +49,13 @@ struct Rect { public int Left, Top, Right, Bottom; }
 [DllImport("user32.dll")] static extern bool SystemParametersInfo(uint action, uint param, out Rect area, uint flags);
 [DllImport("user32.dll")] static extern bool GetLayeredWindowAttributes(IntPtr hwnd, out int key, out byte alpha, out int flags);
 [DllImport("user32.dll", EntryPoint = "SystemParametersInfo")] static extern bool SetParameter(uint action, uint param, IntPtr value, uint flags);
-public static void SetMenuAnimation(bool on) { SetParameter(0x1003, 0, (IntPtr)(on ? 1 : 0), 2); } // SPI_SETMENUANIMATION, tell other apps
+[DllImport("user32.dll", EntryPoint = "SystemParametersInfo")] static extern bool GetParameter(uint action, uint param, out int value, uint flags);
+public static bool UiEffects() { int on; GetParameter(0x103E, 0, out on, 0); return on != 0; } // SPI_GETUIEFFECTS
+// Menu animation only counts while UI effects are on. The 2 tells other apps; nothing is saved to the profile.
+public static void SetAnimation(bool effects, bool menus) {
+    SetParameter(0x103F, 0, (IntPtr)(effects ? 1 : 0), 2); // SPI_SETUIEFFECTS
+    SetParameter(0x1003, 0, (IntPtr)(menus ? 1 : 0), 2); // SPI_SETMENUANIMATION
+}
 static System.Collections.Generic.List<IntPtr> Visible() {
     var found = new System.Collections.Generic.List<IntPtr>();
     IntPtr hwnd = IntPtr.Zero;
@@ -135,10 +141,14 @@ Check ('on: border stays faint ({0} to {1} of 255)' -f $seen.Minimum, $seen.Maxi
 $animated = [Windows.Forms.SystemInformation]::IsMenuAnimationEnabled
 Check "on: border pulses only if Windows animates (animates: $animated)" (($seen.Maximum -gt $seen.Minimum) -eq $animated)
 function BorderMoves { @(1..8 | ForEach-Object { [DexyTest.Border]::Opacity(); Start-Sleep -Milliseconds 150 } | Select-Object -Unique).Count -gt 1 }
+$effects = [DexyTest.Border]::UiEffects()
 try {
-    [DexyTest.Border]::SetMenuAnimation(-not $animated)
-    Check 'on: border follows a change to the animation setting' (WaitFor { (BorderMoves) -eq (-not $animated) } 5000)
-} finally { [DexyTest.Border]::SetMenuAnimation($animated) }
+    foreach ($on in (-not $animated), $animated) {
+        [DexyTest.Border]::SetAnimation($true, $on)
+        $now = [Windows.Forms.SystemInformation]::IsMenuAnimationEnabled
+        Check "on: border follows animation turned to $on (Windows says $now)" ($now -eq $on -and (WaitFor { (BorderMoves) -eq $on } 5000))
+    }
+} finally { [DexyTest.Border]::SetAnimation($effects, $animated) }
 
 & $app --off
 Check 'off: request released' (WaitFor { (Get-AwakeFlags) -eq $baseline } 3000)
@@ -165,9 +175,14 @@ Check 'restart restores border' (WaitFor { [DexyTest.Border]::Count() -eq 4 })
 $p0 = DexyProcs | Select-Object -First 1
 Check ('idle memory < 40 MB ({0:N1} MB)' -f ($p0.WorkingSet64 / 1MB)) ($p0.WorkingSet64 -lt 40MB)
 # Windows counts CPU time in steps of about 16 ms, so a short sample would be mostly noise.
-$cpu0 = $p0.TotalProcessorTime; Start-Sleep 9; $p0.Refresh()
-$cpuMs = ($p0.TotalProcessorTime - $cpu0).TotalMilliseconds
-Check "idle CPU under 2% of a core ($cpuMs ms over 9 s)" ($cpuMs -lt 150)
+# Animation is on so that this covers the pulsing border.
+try {
+    [DexyTest.Border]::SetAnimation($true, $true)
+    Check 'border pulses for the CPU check' (WaitFor { BorderMoves } 5000)
+    $p0.Refresh(); $cpu0 = $p0.TotalProcessorTime; Start-Sleep 9; $p0.Refresh()
+    $cpuMs = ($p0.TotalProcessorTime - $cpu0).TotalMilliseconds
+    Check "idle CPU under 2% of a core ($cpuMs ms over 9 s)" ($cpuMs -lt 150)
+} finally { [DexyTest.Border]::SetAnimation($effects, $animated) }
 
 & $app --quit
 [void](WaitFor { -not (DexyProcs) })
