@@ -51,10 +51,14 @@ struct Rect { public int Left, Top, Right, Bottom; }
 [DllImport("user32.dll", EntryPoint = "SystemParametersInfo")] static extern bool SetParameter(uint action, uint param, IntPtr value, uint flags);
 [DllImport("user32.dll", EntryPoint = "SystemParametersInfo")] static extern bool GetParameter(uint action, uint param, out int value, uint flags);
 public static bool UiEffects() { int on; GetParameter(0x103E, 0, out on, 0); return on != 0; } // SPI_GETUIEFFECTS
-// Menu animation only counts while UI effects are on. The 2 tells other apps; nothing is saved to the profile.
+[DllImport("user32.dll")] static extern IntPtr SendMessageTimeout(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam, uint flags, uint ms, out IntPtr result);
+// Menu animation only counts while UI effects are on. Nothing is saved to the profile, and
+// Windows only tells other apps about saved changes, so tell them here.
 public static void SetAnimation(bool effects, bool menus) {
-    SetParameter(0x103F, 0, (IntPtr)(effects ? 1 : 0), 2); // SPI_SETUIEFFECTS
-    SetParameter(0x1003, 0, (IntPtr)(menus ? 1 : 0), 2); // SPI_SETMENUANIMATION
+    SetParameter(0x103F, 0, (IntPtr)(effects ? 1 : 0), 0); // SPI_SETUIEFFECTS
+    SetParameter(0x1003, 0, (IntPtr)(menus ? 1 : 0), 0); // SPI_SETMENUANIMATION
+    IntPtr result;
+    SendMessageTimeout((IntPtr)0xFFFF, 0x1A, (IntPtr)0x1003, IntPtr.Zero, 2, 1000, out result); // WM_SETTINGCHANGE to every window
 }
 static System.Collections.Generic.List<IntPtr> Visible() {
     var found = new System.Collections.Generic.List<IntPtr>();
