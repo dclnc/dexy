@@ -83,6 +83,7 @@ namespace Dexy
 
             // Keep "Start with Windows" pointing at the freshly installed exe.
             Startup.Retarget(Paths.App);
+            Shell.RefreshIcons();
         }
 
         public static void Uninstall()
@@ -192,6 +193,12 @@ namespace Dexy
 
     static class Shell
     {
+        [DllImport("shell32.dll")]
+        static extern void SHChangeNotify(int eventId, uint flags, IntPtr item1, IntPtr item2);
+
+        // Windows remembers icons, so an upgrade could go on showing the old one.
+        public static void RefreshIcons() { SHChangeNotify(0x08000000 /* SHCNE_ASSOCCHANGED */, 0, IntPtr.Zero, IntPtr.Zero); }
+
         [ComImport, Guid("00021401-0000-0000-C000-000000000046")]
         class CShellLink { }
 
