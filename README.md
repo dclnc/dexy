@@ -27,7 +27,7 @@ powershell -ExecutionPolicy Bypass -File build.ps1
 powershell -ExecutionPolicy Bypass -File tests\test.ps1
 ```
 
-To build the same binaries on Linux or macOS (needs the .NET SDK, Mono with libgdiplus, curl and unzip):
+To build the same binaries on Linux or macOS (needs the .NET SDK, curl and unzip):
 
 ```bash
 ./build.sh
