@@ -7,7 +7,7 @@ description: Open the newly built Dexy, press its switches and take screenshots,
 
 1. Build: `powershell -ExecutionPolicy Bypass -File build.ps1`
 2. Run: `powershell -ExecutionPolicy Bypass -File .claude\skills\verify\verify.ps1`
-   - Add `-Click 'Keep awake','Show dot while on'` to press switches in order, with a screenshot after each.
+   - Add `-Click 'Keep awake','Show border while on'` to press switches in order, with a screenshot after each.
    - It won't press `Start with Windows`, because that changes what runs at sign-in.
 3. Open every PNG it lists and check it against the change.
 

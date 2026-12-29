@@ -3,7 +3,6 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
-using System.Drawing.Imaging;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Threading;
@@ -84,23 +83,73 @@ namespace Dexy
         }
     }
 
-    // A small steady dot at the top of the screen while Dexy is on. Clicks pass through it.
-    sealed class AwakeBadge : Form
+    // A faint orange line around the primary screen that slowly pulses while Dexy is on.
+    // It is four thin windows, because one the size of the screen would need a screen-sized image in memory.
+    sealed class AwakeBorder : IDisposable
     {
-        readonly float scale;
+        const int PulseMs = 4000;
+        const double Faintest = 0.15, Strongest = 0.5; // opacity
 
-        public AwakeBadge(float scale)
+        readonly int thickness;
+        readonly BorderEdge[] edges = { new BorderEdge(), new BorderEdge(), new BorderEdge(), new BorderEdge() };
+        readonly System.Windows.Forms.Timer pulse = new System.Windows.Forms.Timer { Interval = 100 };
+        readonly Stopwatch clock = new Stopwatch();
+
+        public AwakeBorder(float scale)
         {
-            this.scale = scale;
+            thickness = Math.Max(1, (int)Math.Round(2 * scale));
+            pulse.Tick += delegate { foreach (var edge in edges) edge.Fade(Opacity()); };
+        }
+
+        byte Opacity()
+        {
+            double wave = (1 - Math.Cos(2 * Math.PI * (clock.ElapsedMilliseconds % PulseMs) / PulseMs)) / 2;
+            return (byte)(255 * (Faintest + (Strongest - Faintest) * wave));
+        }
+
+        public void UpdateVisibility(bool show)
+        {
+            if (!show)
+            {
+                pulse.Stop();
+                clock.Reset();
+                foreach (var edge in edges) edge.Hide();
+                return;
+            }
+            // Animation effects can be switched off in Windows: then hold steady, halfway through a pulse.
+            bool animate = SystemInformation.IsMenuAnimationEnabled;
+            if (animate) clock.Start(); else clock.Reset();
+            byte opacity = animate ? Opacity() : (byte)(255 * (Faintest + Strongest) / 2);
+
+            // The taskbar can rise above even a topmost window.
+            Rectangle a = Screen.PrimaryScreen.WorkingArea;
+            int t = thickness;
+            edges[0].Place(new Rectangle(a.Left, a.Top, a.Width, t), opacity);
+            edges[1].Place(new Rectangle(a.Left, a.Bottom - t, a.Width, t), opacity);
+            edges[2].Place(new Rectangle(a.Left, a.Top + t, t, a.Height - 2 * t), opacity);
+            edges[3].Place(new Rectangle(a.Right - t, a.Top + t, t, a.Height - 2 * t), opacity);
+            pulse.Enabled = animate;
+        }
+
+        public void Dispose()
+        {
+            pulse.Dispose();
+            foreach (var edge in edges) edge.Dispose();
+        }
+    }
+
+    // One side of the border. Clicks pass through it.
+    sealed class BorderEdge : Form
+    {
+        public BorderEdge()
+        {
             Text = "Dexy - Awake";
             FormBorderStyle = FormBorderStyle.None;
             StartPosition = FormStartPosition.Manual;
             ShowInTaskbar = false;
             AutoScaleMode = AutoScaleMode.None;
-            ClientSize = new Size(Px(20), Px(20));
+            BackColor = Palette.Accent;
         }
-
-        int Px(int n) { return (int)Math.Round(n * scale); }
 
         protected override bool ShowWithoutActivation { get { return true; } }
 
@@ -116,55 +165,18 @@ namespace Dexy
             }
         }
 
-        public void UpdateVisibility(bool show)
+        [DllImport("user32.dll")]
+        static extern bool SetLayeredWindowAttributes(IntPtr hwnd, int key, byte alpha, int flags);
+
+        public void Place(Rectangle bounds, byte opacity)
         {
-            if (!show) { Hide(); return; }
-            // The taskbar can rise above even a topmost window.
-            Rectangle area = Screen.PrimaryScreen.WorkingArea;
-            Location = new Point(area.Left + (area.Width - Width) / 2, area.Top + Px(2));
+            if (!IsHandleCreated) CreateHandle(); // Windows enforces a minimum size on a window as it is created
+            Bounds = bounds;
+            Fade(opacity); // before showing, so it never flashes at full strength
             if (!Visible) Show();
-            PaintDot();
         }
 
-        [DllImport("gdi32.dll")] static extern IntPtr CreateCompatibleDC(IntPtr dc);
-        [DllImport("gdi32.dll")] static extern IntPtr SelectObject(IntPtr dc, IntPtr obj);
-        [DllImport("gdi32.dll")] static extern bool DeleteObject(IntPtr obj);
-        [DllImport("gdi32.dll")] static extern bool DeleteDC(IntPtr dc);
-        [DllImport("user32.dll", SetLastError = true)]
-        static extern bool UpdateLayeredWindow(IntPtr hwnd, IntPtr dest, IntPtr position, ref Size size,
-            IntPtr source, ref Point origin, int key, ref int blend, int flags);
-
-        void PaintDot()
-        {
-            IntPtr image;
-            using (var bmp = new Bitmap(Width, Height, PixelFormat.Format32bppPArgb))
-            {
-                using (var g = Graphics.FromImage(bmp))
-                using (var rim = new SolidBrush(Palette.Bg)) // keeps the dot visible on a bright desktop
-                using (var dot = new SolidBrush(Palette.Accent))
-                {
-                    Art.Smooth(g);
-                    g.FillEllipse(rim, 4 * scale, 4 * scale, 12 * scale, 12 * scale);
-                    g.FillEllipse(dot, 6 * scale, 6 * scale, 8 * scale, 8 * scale);
-                }
-                image = bmp.GetHbitmap(Color.FromArgb(0));
-            }
-            IntPtr dc = CreateCompatibleDC(IntPtr.Zero), old = SelectObject(dc, image);
-            try
-            {
-                Size size = Size;
-                Point origin = Point.Empty;
-                int blend = 0x01FF0000; // AC_SRC_OVER, full opacity, AC_SRC_ALPHA
-                if (!UpdateLayeredWindow(Handle, IntPtr.Zero, IntPtr.Zero, ref size, dc, ref origin, 0, ref blend, 2))
-                    throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
-            }
-            finally
-            {
-                SelectObject(dc, old);
-                DeleteDC(dc);
-                DeleteObject(image);
-            }
-        }
+        public void Fade(byte opacity) { SetLayeredWindowAttributes(Handle, 0, opacity, 2); } // LWA_ALPHA
     }
 
     // A settings row: label on the left, app-style switch on the right. The whole row is clickable.
@@ -244,12 +256,12 @@ namespace Dexy
     sealed class MainForm : PanelForm
     {
         readonly Font labelFont, titleFont;
-        readonly AwakeBadge badge;
-        readonly SwitchRow awakeRow, screenRow, badgeRow, startupRow;
+        readonly AwakeBorder border;
+        readonly SwitchRow awakeRow, screenRow, borderRow, startupRow;
         readonly MenuItem miAwake;
         readonly NotifyIcon tray = new NotifyIcon();
         readonly List<EventWaitHandle> events = new List<EventWaitHandle>();
-        bool awake, screenOff, showBadge, quitting;
+        bool awake, screenOff, showBorder, quitting;
         IntPtr hOn, hOff;
         bool hotkey; // whether the global toggle shortcut is registered
 
@@ -265,17 +277,17 @@ namespace Dexy
             titleFont = new Font(PickFont("Segoe UI Variable Text Semibold", "Segoe UI Semibold"), 18f * s, FontStyle.Regular, GraphicsUnit.Pixel);
             awakeRow = Row("Keep awake", titleFont, 12, () => SetAwake(!awake));
             screenRow = Row("Let the screen turn off", labelFont, 84, () => SetScreenOff(!screenOff));
-            badgeRow = Row("Show dot while on", labelFont, 133, () => SetBadge(!showBadge));
+            borderRow = Row("Show border while on", labelFont, 133, () => SetBorder(!showBorder));
             startupRow = Row("Start with Windows", labelFont, 182, () => SetStartup(!startupRow.Checked));
 
-            badge = new AwakeBadge(s);
-            showBadge = Settings.Get("Badge", 1) == 1;
+            border = new AwakeBorder(s);
+            showBorder = Settings.Get("Badge", 1) == 1; // named for the dot that came before the border
             screenOff = Settings.Get("ScreenOff", 0) == 1;
             awake = Settings.Get("Awake", 0) == 1;
             try { Startup.Repair(Application.ExecutablePath); } catch { }
             awakeRow.Checked = awake;
             screenRow.Checked = screenOff;
-            badgeRow.Checked = showBadge;
+            borderRow.Checked = showBorder;
             startupRow.Checked = Startup.IsEnabled();
 
             var menu = new ContextMenu();
@@ -292,7 +304,7 @@ namespace Dexy
             BuildTrayIcons();
             Power.Apply(awake, screenOff);
             tray.Visible = true;
-            UpdateBadge();
+            UpdateBorder();
 
             if (!IsHandleCreated) CreateHandle(); // now, so commands and the hotkey work while hidden in the tray
             NameShortcut();
@@ -343,7 +355,7 @@ namespace Dexy
         {
             awake = on;
             Power.Apply(on, screenOff);
-            UpdateBadge();
+            UpdateBorder();
             Settings.Set("Awake", on ? 1 : 0);
             miAwake.Checked = awakeRow.Checked = on;
             UpdateTray();
@@ -356,11 +368,11 @@ namespace Dexy
             Power.Apply(awake, on);
         }
 
-        void SetBadge(bool on)
+        void SetBorder(bool on)
         {
-            badgeRow.Checked = showBadge = on;
+            borderRow.Checked = showBorder = on;
             Settings.Set("Badge", on ? 1 : 0);
-            UpdateBadge();
+            UpdateBorder();
         }
 
         void SetStartup(bool on)
@@ -374,15 +386,15 @@ namespace Dexy
             startupRow.Checked = Startup.IsEnabled();
         }
 
-        void UpdateBadge() { badge.UpdateVisibility(!quitting && awake && showBadge); }
+        void UpdateBorder() { border.UpdateVisibility(!quitting && awake && showBorder); }
 
-        void OnDisplayChanged(object sender, EventArgs e) { Post(UpdateBadge); }
+        void OnDisplayChanged(object sender, EventArgs e) { Post(UpdateBorder); }
 
         public void Quit()
         {
             if (quitting) return;
             quitting = true;
-            UpdateBadge();
+            UpdateBorder();
             Power.Apply(false, screenOff); // keeps the saved preference; only releases the request
             tray.Visible = false;
             Application.Exit();
@@ -392,7 +404,7 @@ namespace Dexy
 
         void OnPrefChanged(object sender, UserPreferenceChangedEventArgs e)
         {
-            if (e.Category == UserPreferenceCategory.Desktop) Post(UpdateBadge); // the taskbar may have moved
+            Post(UpdateBorder); // the taskbar may have moved, or animation effects been switched
             if (e.Category == UserPreferenceCategory.General || e.Category == UserPreferenceCategory.Color ||
                 e.Category == UserPreferenceCategory.VisualStyle) Post(BuildTrayIcons); // the taskbar may have changed colour
         }
@@ -500,7 +512,7 @@ namespace Dexy
             SystemEvents.DisplaySettingsChanged -= OnDisplayChanged;
             tray.Visible = false;
             tray.Dispose();
-            badge.Dispose();
+            border.Dispose();
             titleFont.Dispose();
             labelFont.Dispose();
             DestroyIcons(hOn, hOff);
