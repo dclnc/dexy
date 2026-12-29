@@ -71,7 +71,7 @@ public static bool FramesWorkArea() {
         Rect e;
         GetWindowRect(hwnd, out e);
         int w = e.Right - e.Left, h = e.Bottom - e.Top;
-        if (e.Left < area.Left || e.Top < area.Top || e.Right > area.Right || e.Bottom > area.Bottom || Math.Min(w, h) > 20) return false;
+        if (e.Left < area.Left || e.Top < area.Top || e.Right > area.Right || e.Bottom > area.Bottom || Math.Min(w, h) > 3) return false;
         if (w == area.Right - area.Left) { if (e.Top == area.Top) top++; if (e.Bottom == area.Bottom) bottom++; }
         else if (h >= area.Bottom - area.Top - 40) { if (e.Left == area.Left) left++; if (e.Right == area.Right) right++; }
     }
@@ -157,8 +157,10 @@ Check 'restart restores On' (WaitFor { (Get-AwakeFlags) -band $ES_DISPLAY_REQUIR
 Check 'restart restores border' (WaitFor { [DexyTest.Border]::Count() -eq 4 })
 $p0 = DexyProcs | Select-Object -First 1
 Check ('idle memory < 40 MB ({0:N1} MB)' -f ($p0.WorkingSet64 / 1MB)) ($p0.WorkingSet64 -lt 40MB)
-$cpu0 = $p0.TotalProcessorTime; Start-Sleep 3; $p0.Refresh()
-Check ('idle CPU ~0 ({0} ms over 3 s)' -f ($p0.TotalProcessorTime - $cpu0).TotalMilliseconds) (($p0.TotalProcessorTime - $cpu0).TotalMilliseconds -lt 50)
+# Windows counts CPU time in steps of about 16 ms, so a short sample would be mostly noise.
+$cpu0 = $p0.TotalProcessorTime; Start-Sleep 9; $p0.Refresh()
+$cpuMs = ($p0.TotalProcessorTime - $cpu0).TotalMilliseconds
+Check "idle CPU under 2% of a core ($cpuMs ms over 9 s)" ($cpuMs -lt 150)
 
 & $app --quit
 [void](WaitFor { -not (DexyProcs) })

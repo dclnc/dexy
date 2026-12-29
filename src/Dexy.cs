@@ -170,6 +170,7 @@ namespace Dexy
 
         public void Place(Rectangle bounds, byte opacity)
         {
+            if (!IsHandleCreated) CreateHandle(); // Windows enforces a minimum size on a window as it is created
             Bounds = bounds;
             Fade(opacity); // before showing, so it never flashes at full strength
             if (!Visible) Show();
